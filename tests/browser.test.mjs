@@ -118,6 +118,7 @@ test('shapes are added where the model is pressed', async () => {
 test('every example works', async () => {
   const page = await visit();
   await page.click('#models-button');
+  await page.waitForSelector('#models[open]');
   const names = await page.locator('#examples b').allTextContents();
   await picture(page, 'models');
   await page.keyboard.press('Escape');
