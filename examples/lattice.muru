@@ -1,0 +1,17 @@
+import solid from "solid.wasm"
+import math from "math.wasm"
+
+# A gyroid: one line of maths that would be thousands of triangles.
+export shape : (f64, f64, f64) -> f64
+shape(x, y, z) =
+  p = (x, y, z)
+  outside = solid.sphere(p, 25)
+  shell = solid.hollow(outside, 1.5)
+  window = solid.sphere(solid.move(p, (18, -18, 14)), 20)
+  solid.join(solid.overlap(outside, gyroid(p, 12, 1)), solid.cut(shell, window))
+
+gyroid((x, y, z), period, wall) =
+  s = math.tau / period
+  (a, b, c) = (x * s, y * s, z * s)
+  wave = math.sin(a) * math.cos(b) + math.sin(b) * math.cos(c) + math.sin(c) * math.cos(a)
+  (abs(wave) / s - wall) / 1.5

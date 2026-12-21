@@ -1,0 +1,56 @@
+# Muru3D
+
+A 3D modeller for printing, in the browser: **[muru3d.henare.dev](https://muru3d.henare.dev/)**
+
+![A bracket with its post lit up, beside the code that makes it](site/preview.jpg)
+
+A model is a short program in [Murulang](https://murulang.henare.dev/). Pull a surface and the number in the code changes.
+Change the code and the surface moves.
+
+```muru
+import solid from "solid.wasm"
+
+export shape : (f64, f64, f64) -> f64
+shape(x, y, z) =
+  p = (x, y, z)
+  plate = solid.rounded_box(p, (70, 32, 6), 2)
+  hole = solid.cylinder(p, 5, 20)
+  plate |> solid.cut(hole)
+```
+
+`shape` gives the distance from a point to the surface, negative inside. Sizes are in millimetres and z is up.
+
+- Press a surface to see every number that moves it, and pull it or type a value.
+- Add boxes, cylinders, spheres and holes where you press the model.
+- Import STL files. Each one stays in its own file, and the code uses it as one shape: `bracket.shape(p)`.
+- Split a model into parts. `import knob from "knob.wasm"` uses the functions that `knob.muru` exports.
+- Export 3MF or STL. Save everything in one `.muru3d` file, which is a zip, or send a link that holds the model.
+
+Everything runs in the browser. Models are kept there and aren't sent anywhere.
+
+## How it works
+
+The Murulang compiler turns `shape` into a flat list of operations in which every number of the source is an input. That
+list is used in four ways:
+
+| Use | Where |
+| --- | --- |
+| GLSL, to draw the model by walking along a ray for each pixel | `site/render.js` |
+| Slopes for each number, to find which numbers move a surface and what a pull changes them to | `src/drag.rs` |
+| Ranges over a whole box, to skip empty space | `src/mesh.rs` |
+| Distances for many points at once, to make triangles by dual contouring | `src/mesh.rs` |
+
+An STL file becomes a tree of triangles that answers the same question, how far is it to the surface (`src/stl.rs`).
+
+## Working on it
+
+```sh
+cargo test                              # the geometry
+./build.sh                              # the site, in dist/
+python3 -m http.server -d dist          # look at it
+npm install --no-save playwright@1.66.0 && npx playwright install chromium
+node --test tests/browser.test.mjs      # use it in a browser
+node tools/pictures.mjs                 # take the pictures of the examples again
+```
+
+A push to `main` publishes the site when its tests pass.

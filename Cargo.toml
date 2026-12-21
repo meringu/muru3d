@@ -1,0 +1,22 @@
+[package]
+name = "muru3d"
+version = "0.1.0"
+edition = "2024"
+description = "A 3D modeller whose models are small programs"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+murulang = { git = "https://github.com/meringu/murulang", rev = "8114a4f841a30910b3d386923f1f98b708c8ebaa" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# The tests make whole meshes.
+[profile.dev]
+opt-level = 2

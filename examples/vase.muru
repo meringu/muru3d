@@ -1,0 +1,15 @@
+import solid from "solid.wasm"
+import math from "math.wasm"
+
+# A twisted vase. Its radius is a function of the height.
+export shape : (f64, f64, f64) -> f64
+shape(x, y, z) =
+  (a, b, _) = solid.turn_z((x, y, z), z * 1.2)
+  angle = math.atan2(b, a)
+  ripple = 1.8 * math.cos(angle * 8)
+  radius = 24 + 7 * math.sin(z / 16) + ripple
+  # Twisting stretches distances, so the result is made smaller to stay on the safe side.
+  side = (math.hypot(x, y) - radius) * 0.55
+  outside = max(side, abs(z) - 45)
+  inside = max(side + 1.3, -(z + 42))
+  solid.cut(outside, inside)

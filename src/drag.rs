@@ -1,0 +1,76 @@
+//! Picking and dragging: which numbers in the source move this piece of surface, and what should they be?
+
+use crate::{Vec3, along, length};
+use murulang::shape::Shape;
+use murulang::tape::Outside;
+
+/// Where a ray from `eye` first meets the surface. `ray` has length 1.
+pub fn pick(shape: &Shape, knobs: &[f64], outside: &dyn Outside, eye: Vec3, ray: Vec3, far: f64) -> Option<Vec3> {
+    let mut t = 0.0;
+    for _ in 0..400 {
+        let p = along(eye, ray, t);
+        let gap = shape.distance(p, knobs, outside);
+        if gap.abs() < 1e-6 * far {
+            return Some(p);
+        }
+        t += gap * 0.9;
+        if t > far || !t.is_finite() {
+            return None;
+        }
+    }
+    None
+}
+
+/// The direction the surface faces at a point on it.
+pub fn normal(shape: &Shape, knobs: &[f64], outside: &dyn Outside, p: Vec3) -> Vec3 {
+    let (_, d) = shape.slopes(p, knobs, outside);
+    let n = length(&d[..3]).max(1e-12);
+    [d[0] / n, d[1] / n, d[2] / n]
+}
+
+/// The knobs that move the surface at `p`, best first: (knob, how far the surface moves outward when it grows by 1).
+pub fn movers(shape: &Shape, knobs: &[f64], outside: &dyn Outside, p: Vec3) -> Vec<(usize, f64)> {
+    let (_, d) = shape.slopes(p, knobs, outside);
+    let n = length(&d[..3]).max(1e-12);
+    let mut found: Vec<(usize, f64)> = (0..knobs.len()).map(|k| (k, -d[3 + k] / n)).collect();
+    found.retain(|(_, speed)| speed.abs() > 1e-3);
+    // Numbers that hardly move the surface are poor handles. Among the others the last one written wins: sizes are
+    // written after positions, so pulling the wall of a hole makes the hole wider.
+    let weak = |speed: f64| speed.abs() < 0.2;
+    found.sort_by(|a, b| {
+        let by_speed = b.1.abs().total_cmp(&a.1.abs());
+        let by_place = shape.knobs[b.0].span.start.cmp(&shape.knobs[a.0].span.start);
+        weak(a.1).cmp(&weak(b.1)).then(if weak(a.1) { by_speed } else { by_place })
+    });
+    found
+}
+
+/// The value of knob `k` that puts the surface at `target`, close to its present value. None if there isn't one.
+pub fn solve(shape: &Shape, knobs: &[f64], outside: &dyn Outside, k: usize, target: Vec3, scale: f64) -> Option<f64> {
+    let mut knobs = knobs.to_vec();
+    let (mut gap, mut d) = shape.slopes(target, &knobs, outside);
+    for _ in 0..40 {
+        if gap.abs() < 1e-9 * scale {
+            return Some(knobs[k]);
+        }
+        let slope = d[3 + k];
+        if slope.abs() < 1e-6 {
+            return None;
+        }
+        // Newton's method, taking shorter steps while a step makes things worse.
+        let (start, mut step) = (knobs[k], -gap / slope);
+        loop {
+            knobs[k] = start + step;
+            let (g, s) = shape.slopes(target, &knobs, outside);
+            if g.abs() < gap.abs() {
+                (gap, d) = (g, s);
+                break;
+            }
+            step /= 2.0;
+            if step.abs() < 1e-12 * scale {
+                return None;
+            }
+        }
+    }
+    (gap.abs() < 1e-5 * scale).then_some(knobs[k])
+}

@@ -1,0 +1,10 @@
+import solid from "solid.wasm"
+import knob from "knob.wasm"
+
+# Two knobs from knob.muru on a panel. Drag a knob, and only its size here changes.
+export shape : (f64, f64, f64) -> f64
+shape(x, y, z) =
+  p = (x, y, z)
+  solid.rounded_box(p, (90, 45, 5), 2)
+    |> solid.join(knob.knob(solid.move(p, (-22, 0, 8)), 15))
+    |> solid.join(knob.knob(solid.move(p, (24, 0, 8)), 9))

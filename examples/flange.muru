@@ -1,0 +1,18 @@
+import solid from "solid.wasm"
+
+bolts = 6
+bolt_circle = 30
+
+# A pipe flange. `around` repeats the bolt holes and the ribs.
+export shape : (f64, f64, f64) -> f64
+shape(x, y, z) =
+  p = (x, y, z)
+  disc = solid.cylinder(p, 40, 8)
+  pipe = solid.cylinder(solid.move(p, (0, 0, 18)), 18, 36)
+  bore = solid.cylinder(p, 14, 100)
+  hole = solid.cylinder(solid.move(solid.around(p, bolts), (bolt_circle, 0, 0)), 3.3, 20)
+  rib = solid.turn_y(solid.move(solid.around(solid.turn_z(p, 30), bolts), (22, 0, 10)), 45)
+  solid.blend(disc, pipe, 4)
+    |> solid.blend(solid.box(rib, (6, 3, 24)), 2)
+    |> solid.cut(bore)
+    |> solid.cut(hole)

@@ -1,0 +1,13 @@
+import solid from "solid.wasm"
+
+# A plate with a hollow post and two screw holes. Sizes are in millimetres.
+export shape : (f64, f64, f64) -> f64
+shape(x, y, z) =
+  p = (x, y, z)
+  plate = solid.rounded_box(p, (70, 32, 6), 2)
+  post = solid.cylinder(solid.move(p, (0, 0, 15)), 9, 24)
+  bore = solid.cylinder(solid.move(p, (0, 0, 16)), 5, 40)
+  screw = solid.cylinder(solid.move(solid.mirror_x(p), (25, 0, 0)), 3.5, 20)
+  solid.blend(plate, post, 6)
+    |> solid.cut(bore)
+    |> solid.cut(screw)

@@ -1,0 +1,12 @@
+import solid from "solid.wasm"
+import rook from "rook.stl"
+
+# An STL file, with a hole for a magnet cut into its base and a ring added around it.
+export shape : (f64, f64, f64) -> f64
+shape(x, y, z) =
+  p = (x, y, z)
+  magnet = solid.cylinder(solid.move(p, (0, 0, -20)), 4, 5)
+  ring = solid.torus(solid.move(p, (0, 0, 2)), 7, 1.5)
+  rook.shape(p)
+    |> solid.cut(magnet)
+    |> solid.blend(ring, 1)

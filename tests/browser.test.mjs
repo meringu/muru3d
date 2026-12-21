@@ -1,0 +1,261 @@
+// Uses the site as a person would. Run `./build.sh` first, then `node --test tests/browser.test.mjs`.
+// With PICTURES=<folder> it also takes screenshots.
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { after, before, test } from 'node:test';
+import { unzip } from '../site/zip.js';
+import { launch, serve, settled } from './serve.mjs';
+
+let site, browser;
+before(async () => { [site, browser] = [await serve(), await launch()]; });
+after(async () => { await browser.close(); site.close(); });
+
+async function visit(options = {}, path = '') {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 760 }, permissions: ['clipboard-read', 'clipboard-write'], ...options });
+  const page = await context.newPage();
+  page.problems = [];
+  page.on('pageerror', e => page.problems.push(e.message));
+  page.on('console', m => ['error', 'warning'].includes(m.type()) && !/GPU stall|GL Driver Message/.test(m.text()) && page.problems.push(m.text()));
+  await page.goto(site.url + path);
+  await settled(page);
+  return page;
+}
+const code = page => page.inputValue('#code');
+const picture = (page, name) => process.env.PICTURES && page.screenshot({ path: `${process.env.PICTURES}/${name}.png` });
+const middle = async page => {
+  const box = await page.locator('#canvas').boundingBox();
+  return [box.x + box.width / 2, box.y + box.height / 2];
+};
+async function drag(page, from, to) {
+  await page.mouse.move(...from);
+  await page.mouse.down();
+  await page.mouse.move(...to, { steps: 6 });
+}
+async function example(page, name) {
+  await page.click('#models-button');
+  await page.locator('#examples button', { hasText: name }).click();
+  await page.waitForFunction(n => document.getElementById('name').value === n, name);
+  await settled(page);
+}
+const done = async page => {
+  assert.deepEqual(page.problems, []);
+  await page.context().close();
+};
+
+test('pulling changes one number, and undo puts it back', async () => {
+  const page = await visit();
+  await picture(page, 'start');
+  assert.match(await page.textContent('#size'), /^70 × 32 × 30 mm, /);
+  const first = await code(page);
+  const [x, y] = await middle(page);
+  await drag(page, [x, y - 60], [x + 50, y - 50]);
+  await page.waitForTimeout(500);
+  await picture(page, 'pulling');
+  await page.mouse.up();
+  const next = await code(page);
+  const changed = next.split('\n').filter((l, i) => l !== first.split('\n')[i]);
+  assert.equal(changed.length, 1, changed.join('\n'));
+  await page.keyboard.press('Control+z');
+  assert.equal(await code(page), first);
+  await page.click('#redo');
+  assert.equal(await code(page), next);
+  await drag(page, [x, y - 60], [x + 30, y - 90]);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  assert.equal(await code(page), next, 'Escape stops a pull');
+  await done(page);
+});
+
+test('a number can be changed from the code', async () => {
+  const page = await visit();
+  await page.evaluate(() => {
+    const code = document.getElementById('code');
+    code.focus();
+    code.setSelectionRange(code.value.indexOf('70,') + 1, code.value.indexOf('70,') + 1);
+  });
+  await page.waitForSelector('#choices button[aria-pressed=true]');
+  await picture(page, 'lit');
+  await page.fill('#value', '95');
+  await page.press('#value', 'Enter');
+  assert.match(await code(page), /\(95, 32, 6\)/);
+  await page.waitForFunction(() => document.getElementById('size').textContent.startsWith('95 ×'));
+  await done(page);
+});
+
+test('mistakes are shown where they are', async () => {
+  const page = await visit();
+  const first = await code(page);
+  await page.fill('#code', first.replace('solid.blend', 'solid.blond'));
+  assert.match(await page.textContent('#errors'), /Line \d+/);
+  assert.equal(await page.locator('#marks .bad').first().textContent(), 'solid.blond');
+  await picture(page, 'mistake');
+  await page.click('#undo');
+  assert.equal(await page.textContent('#errors'), '');
+  await done(page);
+});
+
+test('shapes are added where the model is pressed', async () => {
+  const page = await visit();
+  const [x, y] = await middle(page);
+  for (const [tool, call] of [['Box', 'solid.join(solid.box('], ['Hole', 'solid.cut(solid.cylinder('], ['Sphere', 'solid.join(solid.sphere(']]) {
+    const lines = (await code(page)).split('\n').length;
+    await page.locator('#tools').getByRole('button', { name: tool, exact: true }).click();
+    await page.mouse.click(x - 150, y + 45);
+    const now = await code(page);
+    assert.equal(now.split('\n').length, lines + 1, now);
+    assert.ok(now.includes(call), now);
+    assert.equal(await page.textContent('#errors'), '');
+    assert.notEqual(await page.locator('#choices button').count(), 0);
+    await settled(page);
+    await picture(page, `added-${tool}`);
+  }
+  await page.locator('#tools').getByRole('button', { name: 'Cylinder', exact: true }).click();
+  await page.click('#middle');
+  assert.match(await code(page), /solid\.join\(solid\.cylinder\(solid\.move\(p, \(\S+, \S+, 3\d/);
+  await done(page);
+});
+
+test('every example works', async () => {
+  const page = await visit();
+  await page.click('#models-button');
+  const names = await page.locator('#examples b').allTextContents();
+  await picture(page, 'models');
+  await page.keyboard.press('Escape');
+  for (const name of names) {
+    await example(page, name);
+    assert.equal(await page.textContent('#errors'), '', name);
+    await picture(page, `example-${name}`);
+  }
+  await done(page);
+});
+
+test('an STL joins the model', async () => {
+  const page = await visit();
+  await page.setInputFiles('#stl-picker', new URL('../examples/rook.stl', import.meta.url).pathname);
+  await page.waitForFunction(() => document.getElementById('code').value.includes('import rook from "rook.stl"'));
+  await settled(page);
+  assert.match(await code(page), /\|> solid\.join\(rook\.shape\(solid\.move\(p, \(0, 0, 0\)\)\)\)/);
+  await picture(page, 'stl');
+  // Pulling an STL moves it.
+  const [x, y] = await middle(page);
+  const joined = await code(page);
+  await drag(page, [x, y + 125], [x + 30, y + 135]);
+  await page.mouse.up();
+  assert.notEqual(await code(page), joined);
+  await page.click('#undo');
+  assert.equal(await code(page), joined);
+  await page.click('#share');
+  assert.match(await page.textContent('#toast'), /can't hold an STL/);
+
+  const saving = page.waitForEvent('download');
+  await page.click('#save');
+  const saved = await saving;
+  assert.equal(saved.suggestedFilename(), 'Bracket.muru3d');
+  const files = await unzip(new Uint8Array(await readFile(await saved.path())));
+  assert.deepEqual(files.map(f => f[0]), ['bracket.muru', 'rook.stl']);
+
+  await page.click('#models-button');
+  await page.click('#new');
+  await settled(page);
+  await page.setInputFiles('#picker', { name: 'Copy.muru3d', mimeType: 'application/zip', buffer: await readFile(await saved.path()) });
+  await page.waitForFunction(() => document.getElementById('name').value === 'Copy');
+  await settled(page);
+  assert.match(await code(page), /rook\.shape/);
+
+  await page.setInputFiles('#stl-picker', { name: 'bad.stl', mimeType: 'model/stl', buffer: Buffer.from('nothing') });
+  await page.waitForFunction(() => /Can't read bad\.stl/.test(document.getElementById('toast').textContent));
+  assert.doesNotMatch(await code(page), /bad/);
+  await settled(page);
+  await done(page);
+});
+
+test('exports are files that a slicer can read', async () => {
+  const page = await visit();
+  await page.click('#export-button');
+  await picture(page, 'export');
+  let saving = page.waitForEvent('download');
+  await page.click('#make');
+  let saved = await saving;
+  assert.equal(saved.suggestedFilename(), 'Bracket.3mf');
+  const files = await unzip(new Uint8Array(await readFile(await saved.path())));
+  assert.deepEqual(files.map(f => f[0]), ['[Content_Types].xml', '_rels/.rels', '3D/3dmodel.model']);
+  assert.match(new TextDecoder().decode(files[2][1].slice(0, 500)), /unit="millimeter"/);
+  await page.getByLabel('STL, for everything else').check();
+  await page.getByLabel('Draft').check();
+  saving = page.waitForEvent('download');
+  await page.click('#make');
+  saved = await saving;
+  const stl = await readFile(await saved.path());
+  assert.equal(stl.length, 84 + 50 * stl.readUInt32LE(80));
+  await page.waitForFunction(() => /Done/.test(document.getElementById('export-status').textContent));
+  await done(page);
+});
+
+test('changes are kept, and a link carries a copy', async () => {
+  const page = await visit();
+  await page.fill('#name', 'Shelf holder');
+  await page.fill('#code', (await code(page)).replace('(70, 32, 6)', '(80, 32, 6)'));
+  await page.waitForTimeout(700);
+  await page.reload();
+  await settled(page);
+  assert.equal(await page.inputValue('#name'), 'Shelf holder');
+  assert.match(await code(page), /\(80, 32, 6\)/);
+  await page.click('#share');
+  await page.waitForFunction(() => /Copied/.test(document.getElementById('toast').textContent));
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  await page.click('#models-button');
+  await page.waitForSelector('#models[open]');
+  assert.deepEqual(await page.locator('#yours li button:first-child').allTextContents(), ['Shelf holder']);
+  await page.locator('#yours').getByRole('button', { name: /^Delete/ }).click();
+  await page.locator('#yours').getByRole('button', { name: /^Really/ }).click();
+  await page.waitForFunction(() => !document.querySelector('#yours li'));
+  await done(page);
+
+  const other = await visit({}, link.slice(site.url.length));
+  assert.equal(await other.inputValue('#name'), 'Shelf holder');
+  assert.match(await code(other), /\(80, 32, 6\)/);
+  await done(other);
+});
+
+test('parts can be made, renamed and deleted', async () => {
+  const page = await visit();
+  await page.click('#add-part');
+  await page.fill('#naming-input', 'foot');
+  await page.click('#naming button[value=ok]');
+  await settled(page);
+  assert.match(await code(page), /export foot/);
+  assert.equal(await page.textContent('#errors'), '');
+  await page.locator('#files button', { hasText: 'bracket.muru' }).click();
+  await page.fill('#code', `import foot from "foot.wasm"\n${(await code(page)).trimEnd()}\n    |> solid.join(foot.foot(p, 12))\n`);
+  assert.equal(await page.textContent('#errors'), '');
+  await page.locator('#files button', { hasText: 'foot.muru' }).click();
+  await page.click('#file-button');
+  await page.fill('#naming-input', 'leg');
+  await page.click('#naming button[value=ok]');
+  await page.locator('#files button', { hasText: 'bracket.muru' }).click();
+  assert.match(await code(page), /import foot from "leg\.wasm"/);
+  assert.equal(await page.textContent('#errors'), '');
+  await settled(page);
+  await done(page);
+});
+
+test('help lists the library', async () => {
+  const page = await visit({ colorScheme: 'dark' });
+  await picture(page, 'dark');
+  await page.click('#help-button');
+  assert.ok(await page.locator('#library tr').count() > 20);
+  await picture(page, 'help');
+  await done(page);
+});
+
+test('it fits a phone, and turns by touch', async () => {
+  const page = await visit({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+  await picture(page, 'phone');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  const [x, y] = await middle(page);
+  await page.touchscreen.tap(x, y);
+  assert.notEqual(await page.locator('#choices button').count(), 0);
+  await page.waitForTimeout(600);
+  await picture(page, 'phone-touched');
+  await done(page);
+});

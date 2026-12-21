@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Muru3D: model by pulling, or by writing</title>
+<meta name="description" content="A 3D modeller in your browser. A model is a short program: pull a surface and the number in the code changes, change the code and the surface moves. Import STL, export 3MF for printing.">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="Muru3D">
+<meta property="og:description" content="Pull a surface and the number in the code changes. A 3D modeller for printing, in your browser.">
+<meta property="og:image" content="https://muru3d.henare.dev/preview.jpg">
+<meta property="og:url" content="https://muru3d.henare.dev/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://muru3d.henare.dev/">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<link rel="modulepreload" href="main.js">
+</head>
+<body>
+<header>
+  <h1><img src="icon.svg" alt="" width="24" height="24">Muru3D</h1>
+  <button type="button" id="models-button">Models</button>
+  <input id="name" aria-label="Name of this model" maxlength="60" spellcheck="false" autocomplete="off">
+  <span class="group">
+    <button type="button" id="undo">Undo</button>
+    <button type="button" id="redo">Redo</button>
+  </span>
+  <span class="space"></span>
+  <button type="button" id="help-button">Help</button>
+  <button type="button" id="share">Copy link</button>
+  <button type="button" id="save">Save file</button>
+  <button type="button" id="export-button" class="main">Export<span> for printing</span></button>
+</header>
+<main>
+  <section id="view" aria-label="Model">
+    <canvas id="canvas" tabindex="0" role="application" aria-label="The model. Arrow keys turn it, plus and minus zoom."></canvas>
+    <svg id="arrow" aria-hidden="true" hidden><line/><path/></svg>
+    <output id="label" hidden></output>
+    <div id="tools" role="toolbar" aria-label="Tools">
+      <button type="button" data-tool="pull" aria-pressed="true">Pull</button>
+      <button type="button" data-tool="box" aria-pressed="false">Box</button>
+      <button type="button" data-tool="cylinder" aria-pressed="false">Cylinder</button>
+      <button type="button" data-tool="sphere" aria-pressed="false">Sphere</button>
+      <button type="button" data-tool="hole" aria-pressed="false">Hole</button>
+      <button type="button" id="import">Add STL</button>
+    </div>
+    <div id="hint"><span id="hint-text"></span> <button type="button" id="middle" hidden>Put it in the middle</button></div>
+    <div id="look" role="toolbar" aria-label="View">
+      <button type="button" data-look="fit">Fit</button>
+      <button type="button" data-look="top">Top</button>
+      <button type="button" data-look="front">Front</button>
+      <button type="button" data-look="side">Side</button>
+    </div>
+    <p id="size"></p>
+    <p id="busy" role="status"></p>
+  </section>
+  <section id="side" aria-label="Code">
+    <div id="tabs">
+      <div id="files" role="tablist" aria-label="Files"></div>
+      <div id="meshes" role="group" aria-label="STL files"></div>
+      <button type="button" id="add-part">New part</button>
+      <button type="button" id="file-button" aria-label="Rename or delete this file">Edit file</button>
+    </div>
+    <div id="editor" role="tabpanel" aria-labelledby="tab-open">
+      <pre id="marks" aria-hidden="true"></pre>
+      <pre id="colours" aria-hidden="true"></pre>
+      <textarea id="code" aria-label="Code" aria-describedby="code-help" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea>
+    </div>
+    <p id="code-help" class="hidden">Tab indents. Press Escape and then Tab to leave the code.</p>
+    <ul id="errors" role="status"></ul>
+    <div id="knobs">
+      <h2 id="knobs-title"></h2>
+      <div id="choices" role="group" aria-labelledby="knobs-title"></div>
+      <label id="value-row"><span id="value-name"></span> <input id="value" type="number" step="any"></label>
+    </div>
+  </section>
+</main>
+<p id="announce" class="hidden" role="status"></p>
+<div id="toast" role="status"></div>
+
+<dialog id="models" aria-labelledby="models-title">
+  <h2 id="models-title">Models</h2>
+  <p class="row">
+    <button type="button" id="new" class="main">New model</button>
+    <button type="button" id="open">Open a file</button>
+    <span class="soft">Opens .muru3d, .muru and .stl files. You can also drop them on the page.</span>
+  </p>
+  <h3 id="yours-title">Yours, kept in this browser</h3>
+  <ul id="yours"></ul>
+  <h3>Examples</h3>
+  <ul id="examples"></ul>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+
+<dialog id="exporting" aria-labelledby="export-title">
+  <h2 id="export-title">Export for printing</h2>
+  <form id="export-form">
+    <fieldset>
+      <legend>File</legend>
+      <label><input type="radio" name="format" value="3mf" checked> 3MF, for Bambu Studio, PrusaSlicer, Cura and other slicers</label>
+      <label><input type="radio" name="format" value="stl"> STL, for everything else</label>
+    </fieldset>
+    <fieldset>
+      <legend>Detail</legend>
+      <label><input type="radio" name="detail" value="100"> Draft</label>
+      <label><input type="radio" name="detail" value="200" checked> Normal</label>
+      <label><input type="radio" name="detail" value="400"> Fine</label>
+      <p id="detail" class="soft"></p>
+    </fieldset>
+    <p id="export-status" role="status"></p>
+    <p class="row"><button id="make" class="main">Download</button> <button type="button" id="cancel-export">Close</button></p>
+  </form>
+</dialog>
+
+<dialog id="naming" aria-labelledby="naming-title">
+  <h2 id="naming-title"></h2>
+  <form id="naming-form" method="dialog">
+    <label>Name <input id="naming-input" required pattern="[a-z][a-z0-9_]*" maxlength="30" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="naming-help"></label>
+    <p id="naming-help" class="soft">Lower case letters, digits and _, starting with a letter.</p>
+    <p class="row"><button value="ok" class="main">Save</button> <button value="delete" id="naming-delete" formnovalidate>Delete file</button> <button value="" formnovalidate>Cancel</button></p>
+  </form>
+</dialog>
+
+<dialog id="help" aria-labelledby="help-title">
+  <h2 id="help-title">How Muru3D works</h2>
+  <p>A model is a short program in <a href="https://murulang.henare.dev/">Murulang</a>. Its function <code>shape</code> gives the distance from any point to the surface: negative inside, positive outside. Sizes are in millimetres.</p>
+  <h3>Change a model</h3>
+  <ul>
+    <li><b>Pull a surface.</b> The number that controls it changes in the code. The panel under the code lists the other numbers that move the same surface; press one to pull that instead.</li>
+    <li><b>Put the cursor in a number.</b> The part of the model that depends on it lights up.</li>
+    <li><b>Add a shape.</b> Pick Box, Cylinder, Sphere or Hole, then press the place where it goes.</li>
+    <li><b>Add an STL.</b> It joins the model as one shape that you can move, cut and blend. Its own sizes can't be pulled, because an STL has only triangles.</li>
+    <li><b>Make a part.</b> A file can be used by the others: <code>import knob from "knob.wasm"</code> gives you the functions that <code>knob.muru</code> exports.</li>
+  </ul>
+  <h3>Look around</h3>
+  <table>
+    <tr><th scope="row">Turn</th><td>Drag the background, or use the right mouse button anywhere. Two fingers on a touch screen.</td></tr>
+    <tr><th scope="row">Move</th><td>Hold Shift and drag, or use the middle mouse button.</td></tr>
+    <tr><th scope="row">Zoom</th><td>Scroll or pinch. The closer you are, the finer a pull is.</td></tr>
+    <tr><th scope="row">Keys</th><td>Ctrl+Z undoes and Ctrl+Shift+Z redoes. Escape stops a pull. Outside the code, F fits the model in the view. When the view has the focus, arrow keys turn it.</td></tr>
+  </table>
+  <h3>Shapes in <code>solid</code></h3>
+  <table id="library"></table>
+  <h3>Limits</h3>
+  <ul>
+    <li>A model has to fit within 2 metres of the middle, and can't use recursion.</li>
+    <li>An STL needs a closed surface, so that it has an inside.</li>
+    <li>Models are kept in this browser only. Use Save file for a copy.</li>
+  </ul>
+  <p>The code is on <a href="https://github.com/meringu/muru3d">GitHub</a>.</p>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<input type="file" id="picker" accept=".muru3d,.muru,.stl" multiple hidden>
+<input type="file" id="stl-picker" accept=".stl" hidden>
+<noscript>Muru3D needs JavaScript.</noscript>
+<script type="module" src="main.js"></script>
+</body>
+</html>

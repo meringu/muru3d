@@ -1,0 +1,1138 @@
+import { load } from './engine.js';
+import { FRAMES, Renderer, camera, distanceFor, dot, pixelAt, project as toScreen, rayAt } from './render.js';
+import { append, fromLink, nameFor, pack, pack3mf, shapeCode, showing, stem, toLink, unpack } from './project.js';
+import { blank, examples, fetchExample } from './examples.js';
+import * as store from './store.js';
+
+const $ = id => document.getElementById(id);
+const [canvas, code] = [$('canvas'), $('code')];
+const darkMode = matchMedia('(prefers-color-scheme: dark)');
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+
+const engine = await load().catch(e => {
+  $('busy').textContent = `Muru3D could not start. ${e.message}`;
+  throw e;
+});
+
+let renderer;
+let project = { ...blank(), id: crypto.randomUUID() };
+let model = { knobs: [], meshes: [] }; // what the compiler said about the open file
+let values = [];
+let stale = true;    // the code has a mistake, so `model` is older than the code
+let shown = null;    // the model that the graphics card draws, with its values
+let bounds = null;   // the lowest and highest corner of the model
+let fitNext = true;
+let hot = -1;        // the number that is lit up
+let listed = [];     // the numbers in the panel
+let grip = null;     // the surface that was last touched: point, normal, movers
+let drag = null;
+let tool = 'pull';
+const view = { turn: -1.05, tilt: 0.55, distance: 200, centre: [0, 0, 0] };
+
+const source = () => project.files[project.open];
+
+// Messages
+
+let toastTimer = 0;
+function toast(text) {
+  $('toast').textContent = text;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('toast').textContent = '', 3000 + text.length * 50);
+}
+
+// The worker does what would make the page wait.
+
+let worker = null;
+let sent = {};
+const waiting = new Map();
+let asked = 0;
+function ask(task, details) {
+  if (!worker) {
+    sent = {};
+    worker = new Worker(new URL('worker.js', import.meta.url), { type: 'module' });
+    worker.onmessage = ({ data: { id, result, error } }) => {
+      const { yes, no } = waiting.get(id);
+      waiting.delete(id);
+      if (error) no(new Error(error)); else yes(result);
+    };
+    worker.onerror = e => {
+      e.preventDefault();
+      stopWorker('Something went wrong while working on the model.');
+    };
+  }
+  const changed = Object.fromEntries(Object.entries(project.files).filter(([n, f]) => sent[n] !== f));
+  sent = { ...project.files };
+  const id = ++asked;
+  worker.postMessage({ id, task, names: Object.keys(sent), changed, file: project.open, ...details });
+  return new Promise((yes, no) => waiting.set(id, { yes, no }));
+}
+function stopWorker(why) {
+  worker?.terminate();
+  worker = null;
+  for (const { no } of waiting.values()) no(new Error(why));
+  waiting.clear();
+}
+
+let measuring = 0;
+let measureTimer = 0;
+function measure(wait = 300) {
+  clearTimeout(measureTimer);
+  const turn = ++measuring;
+  measureTimer = setTimeout(async () => {
+    try {
+      const { low, high, volume } = await ask('measure', { across: 120 });
+      if (turn !== measuring) return;
+      bounds = { low, high };
+      const size = low.map((l, i) => format(Number((high[i] - l).toFixed(1))));
+      $('size').textContent = `${size.join(' × ')} mm, ${format(Number((volume / 1000).toPrecision(3)))} cm³`;
+    } catch (e) {
+      if (turn !== measuring) return;
+      $('size').textContent = e.message;
+    }
+    if (fitNext) {
+      fitNext = false;
+      fit();
+    }
+    redraw();
+  }, wait);
+}
+
+// Drawing
+
+let queued = 0;
+let settle = 0;
+let frame = 0;
+let busyScale = 1;
+let last = 0;
+function redraw(busy = false) {
+  clearTimeout(settle);
+  if (busy) settle = setTimeout(redraw, 160);
+  redraw.busy = busy;
+  frame = 0;
+  queued ||= requestAnimationFrame(paint);
+}
+function paint(now) {
+  queued = 0;
+  if (!shown || fitNext) return;
+  const { busy } = redraw;
+  const took = now - last;
+  last = now;
+  // A slow graphics card gets fewer pixels while things move.
+  if (busy && took < 400) busyScale = Math.min(Math.min(devicePixelRatio, 2), Math.max(0.4, busyScale * (took > 34 ? 0.85 : took < 20 ? 1.05 : 1)));
+  const widest = widestSide();
+  renderer.draw(camera(view), {
+    values: shown.model === model ? values : shown.values,
+    hot: shown.model === model ? hot : -1,
+    dark: darkMode.matches,
+    scale: busy ? busyScale : Math.min(devicePixelRatio, 2),
+    floor: bounds ? bounds.low[2] : 0,
+    spacing: 10 ** Math.floor(Math.log10(widest / 4)),
+    frame: busy ? 0 : frame,
+  });
+  drawArrow();
+  if (!busy && ++frame < FRAMES) queued = requestAnimationFrame(paint);
+}
+const widestSide = () => bounds ? Math.max(...bounds.low.map((l, i) => bounds.high[i] - l)) : 50;
+
+function fit() {
+  if (!bounds) return;
+  view.centre = bounds.low.map((l, i) => (l + bounds.high[i]) / 2);
+  const radius = Math.hypot(...bounds.low.map((l, i) => bounds.high[i] - l)) / 2;
+  view.distance = distanceFor(radius, canvas.clientWidth, canvas.clientHeight) * 1.08;
+  redraw();
+}
+
+const looks = { top: [-Math.PI / 2, 1.5], front: [-Math.PI / 2, 0], side: [0, 0] };
+$('look').addEventListener('click', e => {
+  const look = e.target.dataset.look;
+  if (!look) return;
+  if (looks[look]) [view.turn, view.tilt] = looks[look];
+  fit();
+});
+
+function drawArrow() {
+  const show = grip && hot >= 0 && tool === 'pull' && !stale;
+  $('arrow').toggleAttribute('hidden', !show);
+  $('label').hidden = !show;
+  if (!show) return;
+  const cam = camera(view);
+  const [w, h] = [canvas.clientWidth, canvas.clientHeight];
+  const from = drag?.now ?? grip.point;
+  const length = 55 * pixelAt(cam, from, h);
+  const [x, y] = toScreen(cam, from, w, h);
+  const [tx, ty] = toScreen(cam, from.map((c, i) => c + grip.normal[i] * length), w, h);
+  const long = Math.hypot(tx - x, ty - y) || 1;
+  const [ux, uy] = [(tx - x) / long, (ty - y) / long];
+  const line = $('arrow').querySelector('line');
+  Object.entries({ x1: x, y1: y, x2: tx, y2: ty }).forEach(([k, v]) => line.setAttribute(k, v));
+  $('arrow').querySelector('path').setAttribute('d',
+    `M${tx + ux * 14} ${ty + uy * 14}L${tx - uy * 7} ${ty + ux * 7}L${tx + uy * 7} ${ty - ux * 7}Z`);
+  const label = $('label');
+  label.textContent = drag?.stuck ? `${title(hot)} (can't go there)` : title(hot);
+  const [lx, ly] = [Math.min(x + 14, w - label.offsetWidth - 8), Math.min(y + 14, h - 40)];
+  label.style.translate = `${Math.max(8, lx)}px ${Math.max(8, ly)}px`;
+}
+
+function startRenderer() {
+  try {
+    renderer = new Renderer(canvas);
+  } catch (e) {
+    $('busy').textContent = e.message;
+    renderer = { meshes: new Map(), use: async () => true, draw() {}, setMesh() {}, dropMesh() {} };
+  }
+  grids.clear();
+  shown = null;
+}
+canvas.addEventListener('webglcontextlost', e => {
+  e.preventDefault();
+  shown = null;
+});
+canvas.addEventListener('webglcontextrestored', () => {
+  startRenderer();
+  compile();
+});
+
+/** Which bytes each STL on the graphics card came from. */
+const grids = new Map();
+let showing3d = 0;
+async function show(next, file) {
+  const turn = ++showing3d;
+  const slow = setTimeout(() => $('busy').textContent = 'Preparing the model…', 250);
+  try {
+    for (const [, name] of next.meshes) {
+      const bytes = project.files[name];
+      if (grids.get(name) === bytes) continue;
+      const grid = await ask('grid', { mesh: name });
+      if (turn !== showing3d) return;
+      renderer.setMesh(name, grid);
+      grids.set(name, bytes);
+    }
+    if (!await renderer.use(next) || turn !== showing3d) return;
+    shown = { model: next, values: next === model ? values : next.knobs.map(k => k.value) };
+    redraw();
+  } catch (e) {
+    if (turn === showing3d && file === project.open) {
+      showErrors([{ message: `This model can't be drawn: ${e.message}` }]);
+    }
+  } finally {
+    clearTimeout(slow);
+    if (turn === showing3d) $('busy').textContent = '';
+  }
+}
+
+// Code
+
+const escape = s => s.replace(/[&<]/g, c => ({ '&': '&amp;', '<': '&lt;' })[c]);
+let mistakes = [];
+
+function showCode(text = source(), knobs = stale ? [] : model.knobs) {
+  if (code.value !== text) {
+    const { scrollTop, scrollLeft } = code;
+    code.value = text;
+    Object.assign(code, { scrollTop, scrollLeft });
+  }
+  $('colours').innerHTML = `${engine.highlight(text)}\n`;
+  let [out, at] = ['', 0];
+  const marks = stale
+    ? mistakes.filter(m => m.end > m.start).map(m => ({ ...m, kind: 'bad' }))
+    : knobs.map((k, i) => ({ ...k, kind: i === hot ? 'hot' : '' }));
+  marks.sort((a, b) => a.start - b.start).forEach(m => {
+    if (m.start < at) return;
+    out += `${escape(text.slice(at, m.start))}<mark class="${m.kind}">${escape(text.slice(m.start, m.end))}</mark>`;
+    at = m.end;
+  });
+  $('marks').innerHTML = `${out}${escape(text.slice(at))}\n`;
+  scroll();
+}
+
+function scroll() {
+  for (const layer of [$('marks'), $('colours')]) {
+    layer.scrollTop = code.scrollTop;
+    layer.scrollLeft = code.scrollLeft;
+  }
+}
+code.addEventListener('scroll', scroll);
+
+function showErrors(list) {
+  mistakes = list;
+  $('errors').replaceChildren(...list.map(({ line, start, message, help }) => {
+    const item = document.createElement('li');
+    if (line) {
+      const go = document.createElement('button');
+      go.type = 'button';
+      go.textContent = `Line ${line}`;
+      go.onclick = () => {
+        code.focus();
+        code.setSelectionRange(start, start);
+      };
+      item.append(go, ': ');
+    }
+    item.append(message);
+    if (help) {
+      const more = document.createElement('span');
+      more.textContent = help;
+      item.append(more);
+    }
+    return item;
+  }));
+}
+
+function compile() {
+  engine.setFiles(project.files);
+  const result = engine.compile(project.open);
+  stale = !result.ok;
+  if (result.ok) {
+    model = result;
+    values = result.knobs.map(k => k.value);
+    if (hot >= values.length) hot = -1;
+    listed = listed.filter(k => k < values.length);
+    showErrors([]);
+    show(model, project.open);
+    measure(fitNext ? 0 : 300);
+  } else {
+    [hot, listed, grip] = [-1, [], null];
+    clearTimeout(measureTimer);
+    measuring++;
+    fitNext &&= !shown;
+    showErrors(result.errors.length ? result.errors : [{ message: 'This file is empty.' }]);
+    $('size').textContent = '';
+  }
+  showCode();
+  showKnobs();
+  redraw();
+}
+
+const format = v => String(Number(v.toFixed(6)));
+const title = k => `${model.knobs[k].label.replaceAll('_', ' ')} ${format(values[k])}`.trim();
+
+/** The source with another value for a number. */
+function rewrite(text, knob, value) {
+  let number = format(value);
+  if (value < 0 && !/[\s(]/.test(text[knob.start - 1] ?? ' ')) number = `(${number})`;
+  return { text: text.slice(0, knob.start) + number + text.slice(knob.end), length: number.length };
+}
+
+// The project
+
+let saveTimer = 0;
+let unsaved = false;
+function touch() {
+  unsaved = true;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(save, 400);
+  if (location.hash) history.replaceState(null, '', location.pathname);
+}
+async function save() {
+  clearTimeout(saveTimer);
+  if (!unsaved) return;
+  unsaved = false;
+  const { id, name, files, open } = project;
+  try {
+    await store.keep({ id, name, files, open, changed: Date.now() });
+  } catch {
+    if (!save.warned) toast('This browser isn\'t keeping your models. Use Save file before you leave.');
+    save.warned = true;
+  }
+}
+document.addEventListener('visibilitychange', () => document.hidden && save());
+addEventListener('pagehide', save);
+
+function start(next, link = false) {
+  save();
+  if (!link && location.hash) history.replaceState(null, '', location.pathname);
+  project = { id: crypto.randomUUID(), ...next };
+  [past, future] = [[], []];
+  $('name').value = project.name;
+  for (const name of grids.keys()) renderer.dropMesh(name);
+  grids.clear();
+  shown = null;
+  showHistory();
+  openFile(project.open);
+}
+
+function openFile(name, refit = true) {
+  project.open = name;
+  [hot, listed, grip, drag, typed] = [-1, [], null, null, 0];
+  if (refit) {
+    [fitNext, bounds] = [true, null];
+    $('size').textContent = '';
+  }
+  setTool('pull');
+  code.value = source();
+  code.setSelectionRange(0, 0);
+  code.scrollTop = 0;
+  showFiles();
+  compile();
+}
+
+function showFiles() {
+  const names = Object.keys(project.files);
+  const button = (name, text) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = text;
+    b.dataset.file = name;
+    return b;
+  };
+  $('files').replaceChildren(...names.filter(n => n.endsWith('.muru')).map(n => {
+    const b = button(n, n);
+    const open = n === project.open;
+    b.setAttribute('role', 'tab');
+    b.setAttribute('aria-selected', open);
+    b.setAttribute('aria-controls', 'editor');
+    b.tabIndex = open ? 0 : -1;
+    if (open) b.id = 'tab-open';
+    return b;
+  }));
+  $('meshes').replaceChildren(...names.filter(n => n.endsWith('.stl')).map(n => {
+    const b = button(n, n);
+    b.title = 'Rename or delete';
+    return b;
+  }));
+  $('tab-open')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+$('files').addEventListener('click', e => {
+  const { file } = e.target.dataset;
+  if (file && file !== project.open) openFile(file);
+});
+$('files').addEventListener('keydown', e => {
+  const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+  if (!by) return;
+  const names = Object.keys(project.files).filter(n => n.endsWith('.muru'));
+  openFile(names.at((names.indexOf(project.open) + by) % names.length));
+  $('tab-open').focus();
+});
+$('meshes').addEventListener('click', e => e.target.dataset.file && rename(e.target.dataset.file));
+
+$('name').addEventListener('input', () => {
+  project.name = $('name').value.trim() || 'Model';
+  touch();
+});
+$('name').addEventListener('change', () => $('name').value = project.name);
+$('name').addEventListener('keydown', e => e.key === 'Enter' && $('name').blur());
+
+// Undo
+
+let past = [];
+let future = [];
+let typed = 0;
+const snapshot = () => ({ files: { ...project.files }, open: project.open });
+function remember(state = snapshot()) {
+  past.push(state);
+  if (past.length > 300) past.shift();
+  future = [];
+  showHistory();
+}
+function step(from, to) {
+  if (drag || !from.length) return;
+  to.push(snapshot());
+  const { files, open } = from.pop();
+  const same = open === project.open;
+  project.files = files;
+  touch();
+  if (same) {
+    [grip, hot, listed, typed] = [null, -1, [], 0];
+    showFiles();
+    compile();
+  } else openFile(open);
+  showHistory();
+}
+function showHistory() {
+  $('undo').disabled = !past.length;
+  $('redo').disabled = !future.length;
+}
+$('undo').onclick = () => step(past, future);
+$('redo').onclick = () => step(future, past);
+
+const setSource = text => {
+  project.files = { ...project.files, [project.open]: text };
+  touch();
+};
+
+addEventListener('keydown', e => {
+  if (document.querySelector('dialog[open]')) return;
+  const key = e.key.toLowerCase();
+  const field = e.target.matches('input, textarea');
+  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    if (key === 's') {
+      e.preventDefault();
+      $('save').click();
+    }
+    if ((key !== 'z' && key !== 'y') || e.target === $('name')) return;
+    e.preventDefault();
+    if (key === 'y' || e.shiftKey) step(future, past); else step(past, future);
+  } else if (key === 'escape') {
+    if (drag) cancelPull(); else if (tool !== 'pull') setTool('pull');
+  } else if (key === 'f' && !field && !e.altKey) fit();
+});
+
+code.addEventListener('input', () => {
+  if (Date.now() - typed > 700) remember();
+  typed = Date.now();
+  setSource(code.value);
+  [grip, hot, listed] = [null, -1, []];
+  compile();
+});
+
+let leave = false;
+code.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    leave = true;
+    return;
+  }
+  const insert = text => {
+    e.preventDefault();
+    code.setRangeText(text, code.selectionStart, code.selectionEnd, 'end');
+    code.dispatchEvent(new Event('input'));
+  };
+  if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'Tab' && !e.shiftKey && !leave) insert('  ');
+  else if (e.key === 'Enter') {
+    const line = code.value.slice(code.value.lastIndexOf('\n', code.selectionStart - 1) + 1, code.selectionStart);
+    insert(`\n${line.match(/^ */)[0]}${/=\s*$/.test(line) ? '  ' : ''}`);
+  }
+  if (e.key !== 'Shift') leave = false;
+});
+code.addEventListener('blur', () => leave = false);
+
+// A number that the cursor is in lights up the surface that it moves.
+document.addEventListener('selectionchange', () => {
+  if (document.activeElement !== code || drag || stale) return;
+  const at = code.selectionStart;
+  const k = model.knobs.findIndex(k => k.start <= at && at <= k.end);
+  if (k === hot || (k < 0 && Date.now() - typed < 100)) return;
+  if (!grip?.movers.some(m => m.knob === k)) {
+    grip = null;
+    listed = k < 0 ? [] : [k];
+  }
+  choose(k);
+});
+
+// Choosing a number
+
+function choose(k) {
+  hot = k;
+  showCode();
+  showKnobs();
+  redraw();
+}
+
+function showKnobs() {
+  $('knobs-title').textContent = stale ? 'Correct the code to go on'
+    : !listed.length ? 'Pull a surface, or put the cursor in a number'
+      : grip ? 'Numbers that move this surface' : listed.length > 1 ? 'Numbers of the new shape' : 'The number at the cursor';
+  $('value-row').hidden = hot < 0;
+  const focused = $('choices').contains(document.activeElement) ? [...$('choices').children].indexOf(document.activeElement) : -1;
+  $('choices').replaceChildren(...listed.map(k => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = title(k);
+    b.title = `Line ${source().slice(0, model.knobs[k].start).split('\n').length}`;
+    b.setAttribute('aria-pressed', k === hot);
+    b.onclick = () => {
+      choose(k);
+      reveal(model.knobs[k]);
+    };
+    return b;
+  }));
+  $('choices').children[focused]?.focus();
+  if (hot < 0) return;
+  $('value-name').textContent = model.knobs[hot].label.replaceAll('_', ' ') || 'value';
+  if (document.activeElement !== $('value')) $('value').value = format(values[hot]);
+}
+
+/** Scrolls the code so that a number can be seen. */
+function reveal({ start }) {
+  const line = source().slice(0, start).split('\n').length - 1;
+  const height = parseFloat(getComputedStyle(code).lineHeight);
+  const top = line * height;
+  if (top < code.scrollTop || top > code.scrollTop + code.clientHeight - 3 * height) {
+    code.scrollTo({ top: top - code.clientHeight / 2, behavior: still.matches ? 'auto' : 'smooth' });
+  }
+}
+
+$('value').addEventListener('change', () => {
+  const value = $('value').valueAsNumber;
+  if (hot < 0 || !Number.isFinite(value) || value === values[hot]) return;
+  remember();
+  setSource(rewrite(source(), model.knobs[hot], value).text);
+  grip = null;
+  compile();
+});
+
+// Tools
+
+const hints = {
+  pull: '',
+  box: 'Press the model where the box goes.',
+  cylinder: 'Press the model where the cylinder goes.',
+  sphere: 'Press the model where the sphere goes.',
+  hole: 'Press the model where the hole goes. It goes right through.',
+};
+function setTool(name) {
+  tool = name;
+  for (const b of $('tools').querySelectorAll('[data-tool]')) b.setAttribute('aria-pressed', b.dataset.tool === name);
+  $('hint-text').textContent = hints[name];
+  $('middle').hidden = name === 'pull';
+  canvas.classList.toggle('adding', name !== 'pull');
+  canvas.classList.remove('surface');
+  redraw();
+}
+$('tools').addEventListener('click', e => {
+  const name = e.target.dataset.tool;
+  if (name) setTool(name === tool ? 'pull' : name);
+});
+$('middle').onclick = () => {
+  const middle = bounds ? bounds.low.map((l, i) => (l + bounds.high[i]) / 2) : [0, 0, 0];
+  if (bounds && tool !== 'hole') middle[2] = bounds.high[2];
+  add({ point: middle, normal: [0, 0, 1] });
+};
+
+function ending() {
+  if (!stale && model.ending) return model.ending;
+  toast(stale ? 'Correct the code first, then add to it.' : 'Muru3D can only add to a shape that is written as one equation.');
+  return null;
+}
+
+function add(hit) {
+  const end = ending();
+  if (!end) return;
+  const kind = tool;
+  const how = kind === 'hole' ? 'cut' : 'join';
+  const added = append(source(), end, how, shapeCode(kind, hit, widestSide(), end.solid ?? 'solid', end.point));
+  remember();
+  setSource(added.source);
+  [grip, hot, listed] = [null, -1, []];
+  setTool('pull');
+  compile();
+  if (stale) return;
+  const inside = model.knobs.map((k, i) => ({ ...k, i })).filter(k => k.start >= added.start && k.end <= added.end);
+  listed = inside.sort((a, b) => a.start - b.start).map(k => k.i);
+  const first = inside.find(k => !['right', 'back', 'up'].includes(k.label));
+  choose(first?.i ?? listed[0] ?? -1);
+  if (hot >= 0) reveal(model.knobs[hot]);
+  $('announce').textContent = `Added a ${kind}.`;
+}
+
+// Pointer
+
+const place = e => {
+  const box = canvas.getBoundingClientRect();
+  return [e.clientX - box.left, e.clientY - box.top];
+};
+const rayTo = (cam, [x, y]) => rayAt(cam, x, y, canvas.clientWidth, canvas.clientHeight);
+const pickAt = at => {
+  if (stale || shown?.model !== model) return null;
+  const cam = camera(view);
+  return engine.pick(cam.eye, rayTo(cam, at), cam.far);
+};
+
+/** How far along the arrow the pointer is: the point on that line closest to the pointer's ray. */
+function reach(cam, at) {
+  const ray = rayTo(cam, at);
+  const { point, normal } = drag.grip;
+  const w = point.map((c, i) => c - cam.eye[i]);
+  const b = dot(normal, ray);
+  return (b * dot(w, ray) - dot(w, normal)) / (1 - b * b);
+}
+
+const touches = new Map();
+let pinch = 0;
+let press = null; // where a tap started, while it can still be a tap
+
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('pointerdown', e => {
+  canvas.setPointerCapture(e.pointerId);
+  if (document.activeElement === code || document.activeElement === $('value')) document.activeElement.blur();
+  const at = place(e);
+  touches.set(e.pointerId, at);
+  if (touches.size > 1) {
+    // A second finger means turning, not pulling.
+    if (drag) cancelPull();
+    press = null;
+    pinch = spread();
+    return;
+  }
+  press = e.button === 0 ? at : null;
+  if (e.button !== 0 || e.shiftKey || tool !== 'pull') return;
+  const hit = pickAt(at);
+  if (!hit) return;
+  // Touching a surface again keeps the number that was chosen for it, if that number still moves it.
+  const keep = grip?.movers.length && hit.movers.some(m => m.knob === hot);
+  grip = hit;
+  listed = hit.movers.map(m => m.knob);
+  choose(keep ? hot : listed[0] ?? -1);
+  if (hot < 0) {
+    toast('No number in this file moves this surface.');
+    return;
+  }
+  reveal(model.knobs[hot]);
+  const cam = camera(view);
+  drag = { grip: hit, knob: model.knobs[hot], before: snapshot(), text: source(), from: at, start: values[hot] };
+  // Pulling towards the eye can't be measured along the arrow, so there up means out.
+  drag.flat = Math.abs(dot(hit.normal, rayTo(cam, at))) > 0.97;
+  drag.zero = drag.flat ? 0 : reach(cam, at);
+  drag.pixel = pixelAt(cam, hit.point, canvas.clientHeight);
+  drag.speed = hit.movers.find(m => m.knob === hot).speed;
+  canvas.classList.add('pulling');
+});
+
+canvas.addEventListener('pointermove', e => {
+  const [at, before] = [place(e), touches.get(e.pointerId)];
+  if (!before) {
+    if (e.pointerType === 'mouse' && tool === 'pull') canvas.classList.toggle('surface', !!pickAt(at)?.movers.length);
+    return;
+  }
+  if (press && Math.hypot(at[0] - press[0], at[1] - press[1]) > 4) press = null;
+  if (press && !drag) return;
+  touches.set(e.pointerId, at);
+  const [dx, dy] = [at[0] - before[0], at[1] - before[1]];
+  if (touches.size > 1) {
+    const now = spread();
+    zoom(pinch / now);
+    pinch = now;
+    turn(dx / 2, dy / 2);
+  } else if (drag) pull(at);
+  else if (e.shiftKey || e.buttons & 4) {
+    const cam = camera(view);
+    const pixel = pixelAt(cam, view.centre, canvas.clientHeight);
+    view.centre = view.centre.map((c, i) => c + (dy * cam.up[i] - dx * cam.right[i]) * pixel);
+    redraw(true);
+  } else turn(dx, dy);
+});
+
+function turn(dx, dy) {
+  view.turn -= dx * 0.008;
+  view.tilt = Math.max(-1.5, Math.min(1.5, view.tilt + dy * 0.008));
+  redraw(true);
+}
+function zoom(by) {
+  view.distance = Math.min(9000, Math.max(2, view.distance * by));
+  redraw(true);
+}
+
+const spread = () => {
+  const [a, b] = [...touches.values()];
+  return Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1]));
+};
+
+function pull(at) {
+  if (!drag.moved && Math.hypot(at[0] - drag.from[0], at[1] - drag.from[1]) < 3) return;
+  drag.moved = true;
+  const cam = camera(view);
+  const by = drag.flat ? (drag.from[1] - at[1]) * drag.pixel : reach(cam, at) - drag.zero;
+  const target = drag.grip.point.map((c, i) => c + drag.grip.normal[i] * by);
+  const exact = engine.solve(hot, target, view.distance);
+  drag.stuck = !Number.isFinite(exact);
+  if (!drag.stuck) {
+    // Round to what the pointer can aim at from here: closer in means finer steps.
+    const digits = Math.max(0, Math.min(6, Math.round(-Math.log10(drag.pixel / Math.abs(drag.speed)))));
+    const value = Number(exact.toFixed(digits));
+    drag.now = target;
+    values[hot] = value;
+    engine.setKnob(hot, value);
+    const { text, length } = rewrite(drag.text, drag.knob, value);
+    setSource(text);
+    const shift = length - (drag.knob.end - drag.knob.start);
+    showCode(text, model.knobs.map((k, i) => i === hot ? { ...k, end: k.start + length }
+      : k.start > drag.knob.start ? { ...k, start: k.start + shift, end: k.end + shift } : k));
+    showKnobs();
+  }
+  redraw(true);
+}
+
+function finish() {
+  const { before, now, moved, text } = drag;
+  drag = null;
+  canvas.classList.remove('pulling');
+  if (!moved || source() === text) return redraw();
+  remember(before);
+  if (now) grip = { ...grip, point: now };
+  compile();
+  $('announce').textContent = title(hot);
+}
+
+function cancelPull() {
+  const { text } = drag;
+  drag = null;
+  canvas.classList.remove('pulling');
+  if (source() === text) return redraw();
+  setSource(text);
+  compile();
+}
+
+for (const type of ['pointerup', 'pointercancel']) {
+  canvas.addEventListener(type, e => {
+    const at = touches.get(e.pointerId);
+    touches.delete(e.pointerId);
+    if (touches.size) return;
+    if (drag) type === 'pointerup' ? finish() : cancelPull();
+    else if (press && at && type === 'pointerup' && !e.shiftKey) {
+      if (tool === 'pull') {
+        if (hot >= 0 || grip) {
+          [grip, listed] = [null, []];
+          choose(-1);
+        }
+      } else {
+        const hit = pickAt(at);
+        if (hit) add(hit); else if (!stale) toast(`There is nothing here to put a ${tool} on.`);
+      }
+    }
+    press = null;
+  });
+}
+
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  zoom(Math.exp(e.deltaY * (e.deltaMode ? 0.03 : e.ctrlKey ? 0.01 : 0.0012)));
+}, { passive: false });
+
+canvas.addEventListener('keydown', e => {
+  const keys = {
+    ArrowLeft: () => turn(-12, 0), ArrowRight: () => turn(12, 0), ArrowUp: () => turn(0, -12), ArrowDown: () => turn(0, 12),
+    '+': () => zoom(0.9), '=': () => zoom(0.9), '-': () => zoom(1.1),
+  };
+  if (!keys[e.key] || e.ctrlKey || e.metaKey) return;
+  e.preventDefault();
+  keys[e.key]();
+});
+
+new ResizeObserver(() => redraw()).observe(canvas);
+darkMode.addEventListener('change', () => redraw());
+
+// Files
+
+const byteSize = 60e6;
+const read = async file => {
+  if (file.size > byteSize) throw new Error(`${file.name} is larger than 60 MB.`);
+  return new Uint8Array(await file.arrayBuffer());
+};
+const decode = bytes => new TextDecoder().decode(bytes);
+
+/** Reads STL files under names that aren't used yet. Returns [name, bytes]. */
+async function readMeshes(files, used) {
+  const out = [];
+  for (const file of files) {
+    const bytes = await read(file);
+    const name = nameFor(file.name, n => used(n) || out.some(([o]) => o === n));
+    const trial = `${name}.stl`;
+    const found = engine.setFiles({ ...project.files, [trial]: bytes })[trial];
+    engine.setFiles(project.files);
+    if (!found.ok) throw new Error(`Can't read ${file.name}: ${found.error}.`);
+    if (found.open) toast(`${file.name} isn't closed: ${found.open} edges have a gap beside them. Parts of it may look wrong.`);
+    out.push([name, bytes]);
+  }
+  return out;
+}
+
+async function addMeshes(files) {
+  const end = ending();
+  if (!end) return;
+  const word = n => new RegExp(`\\b${n}\\b`).test(source()) || `${n}.stl` in project.files || `${n}.muru` in project.files;
+  const meshes = await readMeshes(files, word);
+  const before = snapshot();
+  for (const [name, bytes] of meshes) {
+    engine.setFiles(project.files);
+    const at = engine.compile(project.open).ending;
+    const text = append(source(), at, 'join', `${name}.shape(${at.solid ?? 'solid'}.move(${at.point}, (0, 0, 0)))`).source;
+    project.files = { ...project.files, [`${name}.stl`]: bytes, [project.open]: `import ${name} from "${name}.stl"\n${text}` };
+  }
+  remember(before);
+  touch();
+  showFiles();
+  [grip, hot, listed, fitNext] = [null, -1, [], true];
+  $('size').textContent = '';
+  compile();
+}
+
+async function openFiles(list) {
+  const files = [...list];
+  const kind = end => files.filter(f => f.name.toLowerCase().endsWith(end));
+  const [packed, texts, meshes] = [kind('.muru3d'), kind('.muru'), kind('.stl')];
+  if (packed.length) return start(await unpack(await read(packed[0]), packed[0].name.replace(/\.muru3d$/i, '')));
+  if (!texts.length && !meshes.length) throw new Error('Muru3D opens .muru3d, .muru and .stl files.');
+  // A .muru file finds its parts by name, so names stay as they are when they can.
+  const contents = {};
+  for (const file of texts) contents[`${nameFor(file.name, n => `${n}.muru` in contents)}.muru`] = decode(await read(file));
+  const found = await readMeshes(meshes, n => `${n}.muru` in contents);
+  for (const [name, bytes] of found) contents[`${name}.stl`] = bytes;
+  if (!texts.length) contents['model.muru'] = showing(found.map(f => f[0]));
+  const open = Object.keys(contents).find(n => n.endsWith('.muru'));
+  start({ name: files[0].name.replace(/\.[^.]*$/, '').slice(0, 60), files: contents, open });
+}
+const opened = () => {
+  // What was opened from a file is kept straight away.
+  touch();
+  $('models').close();
+};
+const attempt = job => async (...args) => {
+  try {
+    await job(...args);
+  } catch (e) {
+    toast(e.message);
+  }
+};
+
+$('open').onclick = () => $('picker').click();
+$('picker').onchange = attempt(async () => {
+  const files = [...$('picker').files];
+  $('picker').value = '';
+  if (!files.length) return;
+  $('models').close();
+  await openFiles(files);
+  opened();
+});
+$('import').onclick = () => $('stl-picker').click();
+$('stl-picker').onchange = attempt(async () => {
+  const files = [...$('stl-picker').files];
+  $('stl-picker').value = '';
+  if (files.length) await addMeshes(files);
+});
+
+const carries = e => e.dataTransfer?.types.includes('Files');
+addEventListener('dragover', e => {
+  if (!carries(e)) return;
+  e.preventDefault();
+  document.body.classList.add('dropping');
+});
+addEventListener('dragleave', e => e.relatedTarget || document.body.classList.remove('dropping'));
+addEventListener('drop', attempt(async e => {
+  if (!carries(e)) return;
+  e.preventDefault();
+  document.body.classList.remove('dropping');
+  const files = [...e.dataTransfer.files];
+  const dialog = $('models').open;
+  if (!dialog && files.every(f => /\.stl$/i.test(f.name))) return addMeshes(files);
+  await openFiles(files);
+  opened();
+}));
+
+const fileName = () => project.name.replace(/[^\p{L}\p{N}._ -]+/gu, '').trim() || 'model';
+function download(content, name) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(content instanceof Blob ? content : new Blob([content]));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+}
+$('save').onclick = attempt(async () => download(await pack(project), `${fileName()}.muru3d`));
+
+$('share').onclick = attempt(async () => {
+  if (Object.keys(project.files).some(n => n.endsWith('.stl'))) {
+    throw new Error('A link can\'t hold an STL file. Use Save file and send that.');
+  }
+  const link = `${location.origin}${location.pathname}#m=${await toLink(project)}`;
+  try {
+    await navigator.clipboard.writeText(link);
+    toast('Copied. Whoever opens the link gets their own copy of this model.');
+  } catch {
+    history.replaceState(null, '', link);
+    toast('The link is in the address bar.');
+  }
+});
+
+// Parts
+
+let naming = null;
+function askName(heading, name, canDelete, done) {
+  naming = { name, done };
+  $('naming-title').textContent = heading;
+  $('naming-input').value = name;
+  $('naming-input').setCustomValidity('');
+  $('naming-delete').hidden = !canDelete;
+  $('naming').returnValue = '';
+  $('naming').showModal();
+  $('naming-input').select();
+}
+$('naming-input').addEventListener('input', () => {
+  const name = $('naming-input').value;
+  const taken = name !== naming.name && (['solid', 'math', 'wasi'].includes(name) || `${name}.muru` in project.files || `${name}.stl` in project.files);
+  $('naming-input').setCustomValidity(taken ? 'This name is used already.' : '');
+});
+$('naming').addEventListener('close', () => {
+  const { returnValue } = $('naming');
+  if (returnValue) naming.done($('naming-input').value, returnValue === 'delete');
+});
+
+$('add-part').onclick = () => {
+  const used = n => `${n}.muru` in project.files || `${n}.stl` in project.files;
+  askName('New part', nameFor('part', used), false, name => {
+    remember();
+    project.files = { ...project.files, [`${name}.muru`]: `import solid from "solid.wasm"
+
+type Vec = (f64, f64, f64)
+
+# Another file can use this part:
+#   import ${name} from "${name}.wasm"
+#   ${name}.${name}(p, 20)
+export ${name} : (Vec, f64) -> f64
+${name}(p, size) = solid.rounded_box(p, (size, size, size), 2)
+
+export shape : (f64, f64, f64) -> f64
+shape(x, y, z) = ${name}((x, y, z), 20)
+` };
+    touch();
+    openFile(`${name}.muru`);
+  });
+};
+$('file-button').onclick = () => rename(project.open);
+
+function rename(file) {
+  const end = file.slice(file.lastIndexOf('.'));
+  const from = stem(file);
+  const only = end === '.muru' && Object.keys(project.files).filter(n => n.endsWith('.muru')).length === 1;
+  askName(file, from, !only, (name, gone) => {
+    if (!gone && name === from) return;
+    remember();
+    const [was, now] = end === '.stl' ? [`"${from}.stl"`, `"${name}.stl"`] : [`"${from}.wasm"`, `"${name}.wasm"`];
+    project.files = Object.fromEntries(Object.entries(project.files).filter(([n]) => !gone || n !== file)
+      .map(([n, f]) => [n === file ? `${name}${end}` : n, typeof f === 'string' && !gone ? f.replaceAll(was, now) : f]));
+    touch();
+    const open = project.open === file ? (gone ? Object.keys(project.files).find(n => n.endsWith('.muru')) : `${name}${end}`) : project.open;
+    openFile(open);
+  });
+}
+
+// Models
+
+$('examples').replaceChildren(...examples.map(example => {
+  const item = document.createElement('li');
+  const button = document.createElement('button');
+  button.type = 'button';
+  const picture = Object.assign(new Image(400, 300), { src: example.picture, alt: '', loading: 'lazy' });
+  const [name, about] = [document.createElement('b'), document.createElement('span')];
+  [name.textContent, about.textContent] = [example.name, example.about];
+  button.append(picture, name, about);
+  button.onclick = attempt(async () => {
+    const next = await fetchExample(example);
+    $('models').close();
+    start(next);
+  });
+  item.append(button);
+  return item;
+}));
+
+async function listModels() {
+  const all = await store.all();
+  $('yours-title').hidden = !all.length;
+  $('yours').replaceChildren(...all.map(saved => {
+    const item = document.createElement('li');
+    const [open, remove] = [document.createElement('button'), document.createElement('button')];
+    open.type = remove.type = 'button';
+    open.textContent = saved.name;
+    open.title = `Changed ${new Date(saved.changed).toLocaleString()}`;
+    if (saved.id === project.id) open.setAttribute('aria-current', 'true');
+    open.onclick = () => {
+      $('models').close();
+      if (saved.id !== project.id) start(saved);
+    };
+    remove.textContent = 'Delete';
+    remove.setAttribute('aria-label', `Delete ${saved.name}`);
+    remove.onclick = attempt(async () => {
+      if (!remove.dataset.sure) {
+        remove.dataset.sure = 'yes';
+        remove.textContent = 'Really delete';
+        remove.setAttribute('aria-label', `Really delete ${saved.name}`);
+        return;
+      }
+      await store.forget(saved.id);
+      if (saved.id === project.id) {
+        clearTimeout(saveTimer);
+        unsaved = false;
+        start(await fetchExample(examples[0]));
+      }
+      await listModels();
+      $('new').focus();
+    });
+    item.append(open, remove);
+    return item;
+  }));
+}
+$('models-button').onclick = async () => {
+  await save();
+  await listModels();
+  $('models').showModal();
+};
+$('new').onclick = () => {
+  $('models').close();
+  start(blank());
+  touch();
+};
+
+// Export
+
+let exporting = false;
+const cubes = () => Number(new FormData($('export-form')).get('detail'));
+function describeExport() {
+  const step = widestSide() / cubes();
+  $('detail').textContent = `Details down to about ${Number(step.toPrecision(2))} mm.${cubes() > 200 ? ' This can take a while, and the file is large.' : ''}`;
+}
+$('export-button').onclick = () => {
+  if (stale) return toast('Correct the code first, then export.');
+  $('export-status').textContent = '';
+  describeExport();
+  $('exporting').showModal();
+};
+$('export-form').addEventListener('change', describeExport);
+$('export-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (exporting) return;
+  exporting = true;
+  $('make').disabled = true;
+  $('cancel-export').textContent = 'Cancel';
+  $('export-status').textContent = 'Working…';
+  const format = new FormData($('export-form')).get('format');
+  try {
+    const { bytes, triangles } = await ask('export', { across: cubes(), format });
+    const file = format === 'stl' ? new Blob([bytes]) : await pack3mf(bytes);
+    download(file, `${fileName()}.${format}`);
+    const size = file.size > 1e6 ? `${(file.size / 1e6).toFixed(1)} MB` : `${Math.ceil(file.size / 1e3)} kB`;
+    $('export-status').textContent = `Done: ${triangles.toLocaleString()} triangles, ${size}.`;
+  } catch (error) {
+    $('export-status').textContent = error.message;
+  }
+  exporting = false;
+  $('make').disabled = false;
+  $('cancel-export').textContent = 'Close';
+});
+$('cancel-export').onclick = () => $('exporting').close();
+$('exporting').addEventListener('close', () => exporting && stopWorker('Stopped.'));
+
+// Help
+
+$('help-button').onclick = () => {
+  if (!$('library').rows.length) {
+    for (const [call, about] of engine.library()) {
+      const row = $('library').insertRow();
+      const head = document.createElement('th');
+      head.scope = 'row';
+      head.innerHTML = '<code></code>';
+      head.firstChild.textContent = call;
+      row.append(head);
+      row.insertCell().textContent = about;
+    }
+  }
+  $('help').showModal();
+  $('help').scrollTop = 0;
+};
+
+// Start: a link, then the last model, then the first example.
+
+async function fromHash() {
+  if (!location.hash.startsWith('#m=')) return false;
+  try {
+    start(await fromLink(location.hash.slice(3)), true);
+    return true;
+  } catch (e) {
+    toast(e.message);
+    return false;
+  }
+}
+addEventListener('hashchange', fromHash);
+
+startRenderer();
+if (!await fromHash()) {
+  const [saved] = await store.all();
+  await attempt(async () => start(saved ?? await fetchExample(examples[0])))();
+}
+document.documentElement.dataset.ready = 'yes';
