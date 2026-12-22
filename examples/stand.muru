@@ -5,7 +5,8 @@ side = [(0, 0), (82, 0), (82, 5), (31, 5), (62, 86), (56, 88), (23, 5), (6, 5), 
 width = 66
 
 export shape : (f64, f64, f64) -> f64
-shape(x, y, z) =
+shape(a, b, c) =
+  (x, y, z) = solid.turn_z((a, b, c), 180)
   body = solid.extrude(solid.polygon((x, y), side) - 1.5, z, width)
   # Room for the plug of a charging cable
   plug = solid.rounded_box((x - 4, y - 8, z), (40, 26, 16), 3)

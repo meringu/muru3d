@@ -182,7 +182,9 @@ function cutPlane() {
   const at = high + (low - high) * $('cut-at').valueAsNumber / 100;
   return [0, 1, 2].map(i => i === axis ? sign : 0).concat(at * sign);
 }
+const small = matchMedia('(max-width: 900px)');
 $('cut').onclick = () => {
+  if (small.matches && checking) $('check').click();
   $('cut-row').hidden = !$('cut-row').hidden;
   $('cut').setAttribute('aria-pressed', !$('cut-row').hidden);
   redraw();
@@ -190,6 +192,7 @@ $('cut').onclick = () => {
 $('cut-axis').onchange = () => redraw();
 $('cut-at').oninput = () => redraw(true);
 $('check').onclick = () => {
+  if (small.matches && !$('cut-row').hidden) $('cut').click();
   checking = !checking;
   $('check').setAttribute('aria-pressed', checking);
   $('check-row').hidden = !checking;
@@ -686,7 +689,8 @@ $('value').addEventListener('change', () => {
 
 const hints = {
   pull: '',
-  move: 'Drag a shape. Hold Shift to move it up or down.',
+  move: matchMedia('(pointer: coarse)').matches ? 'Drag a shape over the ground. Turn the model to its side to move it up or down.'
+    : 'Drag a shape over the ground. Hold Shift to move it up or down.',
   round: 'Press an edge of the model to round it.',
   bevel: 'Press an edge of the model to bevel it.',
   measure: 'Press the model to see how thick it is there. Press a second place for the distance.',

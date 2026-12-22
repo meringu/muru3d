@@ -6,7 +6,8 @@ wall = 2
 width = 10
 
 export shape : (f64, f64, f64) -> f64
-shape(x, y, z) =
+shape(a, b, c) =
+  (x, y, z) = solid.turn_z((a, b, c), 180)
   outer = cable + wall
   # Seen from the side: a ring that stands on the wall, y = 0, and a foot beside it
   ring = solid.circle((x, y - outer), outer)
