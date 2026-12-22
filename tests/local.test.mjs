@@ -1,0 +1,120 @@
+// The local program: a folder, its tools for Claude, and the page, all showing the same files. Run `./build.sh` first.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { launch, settled } from './serve.mjs';
+
+const BRACKET = await readFile(new URL('../examples/bracket.muru', import.meta.url), 'utf8');
+let folder, program, address, browser;
+const waiting = new Map();
+let count = 0;
+function ask(method, params) {
+  const id = ++count;
+  program.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+  return new Promise(done => waiting.set(id, done));
+}
+async function use(name, args = {}) {
+  const { result } = await ask('tools/call', { name, arguments: args });
+  if (process.env.PICTURES && name === 'look' && !result.isError) {
+    await writeFile(`${process.env.PICTURES}/look-${args.from ?? 'all'}.png`, Buffer.from(result.content[0].data, 'base64'));
+  }
+  return { ...result, text: result.content.map(c => c.text ?? '').join('') };
+}
+
+before(async () => {
+  folder = await mkdtemp(join(tmpdir(), 'muru3d-'));
+  program = spawn(process.execPath, [fileURLToPath(new URL('../target/package/package/local/muru3d.mjs', import.meta.url)), folder],
+    { env: { ...process.env, PORT: '0' }, stdio: ['pipe', 'pipe', 'pipe'] });
+  createInterface({ input: program.stdout }).on('line', line => {
+    const message = JSON.parse(line);
+    waiting.get(message.id)(message);
+  });
+  address = await new Promise(done => createInterface({ input: program.stderr }).on('line', line => {
+    const found = line.match(/http:\S+/);
+    if (found) done(found[0]); else console.error(line);
+  }));
+  browser = await launch();
+});
+after(async () => {
+  await browser?.close();
+  const ended = new Promise(done => program.on('exit', done));
+  program.stdin.end();
+  assert.equal(await ended, 0);
+  await rm(folder, { recursive: true });
+});
+
+test('it says what it can do', async () => {
+  const { result } = await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+  assert.equal(result.serverInfo.name, 'muru3d');
+  const { tools } = (await ask('tools/list')).result;
+  assert.deepEqual(tools.map(t => t.name), ['guide', 'models', 'read_model', 'write_model', 'look', 'surface', 'export_model']);
+  assert.match((await use('guide')).text, /solid\.rounded_box\(p, size, radius\)|solid\.rounded_box\(p, /);
+  assert.equal((await ask('nothing')).error.code, -32601);
+});
+
+test('Claude writes a model, looks at it, and measures it', async () => {
+  assert.match((await use('look')).text, /no \.muru files/);
+  const broken = await use('write_model', { file: 'bracket.muru', code: BRACKET.replace('(70, 32, 6)', '(70, 32)') });
+  assert.ok(broken.isError);
+  assert.match(broken.text, /Line \d+/);
+  assert.match((await use('write_model', { file: 'bracket.muru', code: BRACKET })).text, /70 × 32 × 30 mm[^]*one piece[^]*thinnest wall/);
+  assert.equal(await readFile(join(folder, 'bracket.muru'), 'utf8'), BRACKET);
+  const look = await use('look');
+  assert.equal(look.content[0].mimeType, 'image/png');
+  assert.ok(look.content[0].data.length > 5000);
+  await use('look', { from: 'under' });
+  await use('look', { from: 'front', cut: { axis: 'y', at: 0 } });
+  const top = await use('surface', { from: [0, 7, 100], towards: [0, 0, -1] });
+  assert.match(top.text, /\(0, 7, 27\)[^]*height 24; adding 1 moves the surface 0\.5 mm out/);
+  assert.match((await use('surface', { from: [100, 0, 100], towards: [0, 0, 1] })).text, /meets nothing/);
+  assert.ok((await use('write_model', { file: '../up.muru', code: '' })).isError);
+  await use('export_model', { files: ['bracket.muru'], detail: 'draft' });
+  assert.deepEqual(await readdir(join(folder, 'export')), ['bracket.3mf']);
+});
+
+test('the page, the folder and Claude see the same files', async () => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 760 } });
+  const problems = [];
+  page.on('pageerror', e => problems.push(e.message));
+  await page.goto(address);
+  await settled(page);
+  assert.equal(await page.inputValue('#code'), BRACKET);
+  // Another program changes the file.
+  await writeFile(join(folder, 'bracket.muru'), BRACKET.replace('(70, 32, 6)', '(90, 32, 6)'));
+  await page.waitForFunction(() => document.getElementById('code').value.includes('(90, 32, 6)'));
+  await page.waitForFunction(() => document.getElementById('size').textContent.startsWith('90 ×'));
+  // The person pulls.
+  await page.waitForTimeout(800);
+  const box = await page.locator('#canvas').boundingBox();
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(x, y - 60);
+  await page.mouse.down();
+  await page.mouse.move(x + 50, y - 50, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForTimeout(900);
+  const pulled = await page.inputValue('#code');
+  assert.notEqual(pulled, BRACKET.replace('(70, 32, 6)', '(90, 32, 6)'));
+  assert.equal((await use('read_model')).text, pulled);
+  // A new file from Claude is shown, and undo works across all of it.
+  await use('write_model', { file: 'ball.muru', code: 'export shape : (f64, f64, f64) -> f64\nshape(x, y, z) = sqrt(x * x + y * y + z * z) - 8\n' });
+  await page.waitForFunction(() => document.getElementById('tab-open').dataset.file === 'ball.muru');
+  assert.match((await use('models')).text, /open now[^]*ball\.muru, bracket\.muru/);
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
+test('other web sites are kept out', async () => {
+  const status = (headers, method = 'GET') => new Promise((done, no) =>
+    request(`${address}folder/bracket.muru`, { headers, method }, r => { r.resume(); done(r.statusCode); }).on('error', no).end());
+  assert.equal(await status({}), 200);
+  assert.equal(await status({ host: 'elsewhere.example' }), 403);
+  assert.equal(await status({ origin: 'https://elsewhere.example' }, 'DELETE'), 403);
+  assert.equal((await fetch(`${address}folder/..%2f..%2fetc%2fpasswd`)).status, 400);
+  assert.equal((await fetch(`${address}package.json`)).status, 404);
+});

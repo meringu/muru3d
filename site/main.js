@@ -3,6 +3,7 @@ import { FRAMES, Renderer, camera, distanceFor, dot, kept, pixelAt, project as t
 import { append, check, fromLink, layFlat, locked, nameFor, pack, pack3mf, showing, stem, toLink, toggleLock, unpack } from './project.js';
 import { outline, placed, shapeCode, shapes } from './shapes.js';
 import { blank, examples, fetchExample } from './examples.js';
+import { folder, readFolder, watchFolder, writeFolder } from './folder.js';
 import * as store from './store.js';
 
 const $ = id => document.getElementById(id);
@@ -430,6 +431,7 @@ async function save() {
   if (!unsaved) return;
   unsaved = false;
   const { id, name, files, open } = project;
+  if (folder) return attempt(writeFolder)(files);
   try {
     await store.keep({ id, name, files, open, changed: Date.now() });
   } catch {
@@ -1037,6 +1039,7 @@ async function addMeshes(files) {
 }
 
 async function openFiles(list) {
+  if (folder) throw new Error('This page shows a folder. Put .muru files in it, or open them at muru3d.henare.dev.');
   const files = [...list];
   const kind = end => files.filter(f => f.name.toLowerCase().endsWith(end));
   const [packed, texts, meshes] = [kind('.muru3d'), kind('.muru'), kind('.stl')];
@@ -1328,10 +1331,47 @@ async function fromHash() {
     return false;
   }
 }
-addEventListener('hashchange', fromHash);
+if (!folder) addEventListener('hashchange', fromHash);
+
+/** Shows a folder on this computer. Another program can change its files at any time. */
+async function openFolder() {
+  $('models-button').hidden = true;
+  $('name').readOnly = true;
+  const read = async () => {
+    const files = await readFolder();
+    return Object.keys(files).some(n => n.endsWith('.muru')) ? files : null;
+  };
+  const files = await read();
+  const main = files && Object.keys(files).find(n => n.endsWith('.muru') && /^export shape\b/m.test(files[n]));
+  start({ ...(files ? { files, open: main } : blank()), name: folder });
+  let turn = Promise.resolve();
+  const idle = async () => {
+    while (drag) await new Promise(done => setTimeout(done, 100));
+    await save();
+  };
+  const changed = async () => {
+    await idle();
+    const files = await read();
+    if (!files || drag) return;
+    const [now, open] = [project.files, project.open];
+    if (Object.keys({ ...now, ...files }).every(n => now[n] === files[n])) return;
+    remember();
+    project.files = files;
+    if (!(open in files)) return openFile(Object.keys(files).find(n => n.endsWith('.muru')));
+    [grip, hot, listed, typed] = [null, -1, [], 0];
+    showFiles();
+    compile();
+  };
+  const show = async file => {
+    await idle();
+    if (file in project.files && file !== project.open) openFile(file);
+  };
+  watchFolder(() => turn = turn.then(attempt(changed)), file => turn = turn.then(() => show(file)));
+}
 
 startRenderer();
-if (!await fromHash()) {
+if (folder) await attempt(openFolder)();
+else if (!await fromHash()) {
   const [saved] = await store.all();
   await attempt(async () => start(saved ?? await fetchExample(examples[0])))();
 }

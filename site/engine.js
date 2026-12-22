@@ -71,6 +71,12 @@ export async function load(file) {
     keep: name => wasm.keep_part(send(name)),
     /** The kept parts: an STL file, or the model for a 3MF file. */
     export: format => bytes(wasm.export(format === 'stl')),
+    /** What `make` made: three numbers for each corner, and three corners for each triangle. */
+    triangles() {
+      const data = bytes(wasm.corners());
+      const [corners] = numbers();
+      return { corners: new Float32Array(data.buffer, 0, corners * 3), triangles: new Uint32Array(data.buffer, corners * 12) };
+    },
     /** Distances to an STL on a grid, for the graphics card. */
     grid(index, most) {
       const data = bytes(wasm.mesh_grid(index, most));

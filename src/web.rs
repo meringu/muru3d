@@ -328,14 +328,14 @@ pub extern "C" fn export(stl: bool) -> usize {
     })
 }
 
-/// What `make` made, in the data: three `f32`s for each corner, then three `u32`s for each triangle. Returns how many
-/// corners there are.
+/// What `make` made, in the data: three `f32`s for each corner, then three `u32`s for each triangle. Out: how
+/// many corners there are.
 #[unsafe(no_mangle)]
 pub extern "C" fn corners() -> usize {
     STATE.with_borrow(|s| {
         let points = s.made.points.iter().flatten().flat_map(|c| (*c as f32).to_le_bytes());
-        give(points.chain(s.made.triangles.iter().flatten().flat_map(|i| i.to_le_bytes())).collect());
-        s.made.points.len()
+        write(0, &[s.made.points.len() as f64]);
+        give(points.chain(s.made.triangles.iter().flatten().flat_map(|i| i.to_le_bytes())).collect())
     })
 }
 

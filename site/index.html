@@ -184,6 +184,10 @@
   <h3>Shapes and letters</h3>
   <p>These come with Muru3D. Add <code>import "solid.muru"</code> or <code>import "text.muru"</code> to use them.</p>
   <table id="library"></table>
+  <h3>Work on a model with Claude</h3>
+  <p>With <a href="https://nodejs.org/">Node.js</a> 22 or later, this adds Muru3D to Claude Code. The last word is the folder that your models are in:</p>
+  <pre class="code">claude mcp add muru3d -- npx -y https://muru3d.henare.dev/muru3d.tgz ~/models</pre>
+  <p>Ask Claude for a model, and open the address that it gives you. You both work on the same files: what Claude writes appears in the page, and what you pull changes the file. Claude can also look at the model, measure it, and export it. Without Claude, <code>npx https://muru3d.henare.dev/muru3d.tgz ~/models</code> opens a folder in the same way.</p>
   <h3>Limits</h3>
   <ul>
     <li>A model has to fit within 2 metres of the middle.</li>

@@ -1,0 +1,9 @@
+{
+  "name": "muru3d",
+  "version": "0.1.0",
+  "description": "Opens a folder of 3D models in Muru3D, and lets Claude look at them and change them",
+  "homepage": "https://muru3d.henare.dev/",
+  "type": "module",
+  "bin": { "muru3d": "local/muru3d.mjs" },
+  "engines": { "node": ">=22.2" }
+}

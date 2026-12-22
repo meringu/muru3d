@@ -31,6 +31,17 @@ shape(x, y, z) =
 
 Everything runs in the browser. Models are kept there and aren't sent anywhere.
 
+## With Claude
+
+```sh
+claude mcp add muru3d -- npx -y https://muru3d.henare.dev/muru3d.tgz ~/models
+```
+
+This runs a small program on your computer (`local/`, for Node.js 22 or later) that opens a folder of models. Claude gets
+tools to write a model, look at it, measure it and export it, and you see the same files in the page: what Claude writes
+appears there, and what you pull changes the file. The program also works alone:
+`npx https://muru3d.henare.dev/muru3d.tgz ~/models`.
+
 ## How it works
 
 The Murulang compiler turns `shape` into a flat list of operations in which every number of the source is an input. That

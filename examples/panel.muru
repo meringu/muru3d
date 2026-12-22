@@ -1,10 +1,12 @@
 import "solid.muru"
 import "knob.muru"
 
-# Two knobs from knob.muru on a panel. Drag a knob, and only its size here changes.
+# Two knobs from knob.muru on a panel, with holes for their shafts. Pull a knob, and only its size here changes.
 export shape : (f64, f64, f64) -> f64
 shape(x, y, z) =
   p = (x, y, z)
   solid.rounded_box(p, (90, 45, 5), 2)
     |> solid.join(knob.knob(solid.move(p, (-22, 0, 7)), 15))
     |> solid.join(knob.knob(solid.move(p, (24, 0, 7)), 9))
+    |> solid.cut(solid.cylinder(solid.move(p, (-22, 0, 0)), 3, 6))
+    |> solid.cut(solid.cylinder(solid.move(p, (24, 0, 0)), 3, 6))
