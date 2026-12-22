@@ -40,7 +40,7 @@ jobs:
           node-version: 24
       - run: ./build.sh
       - run: npm install --no-save playwright@1.66.0 && npx playwright install --with-deps chromium
-      - run: node --test tests/browser.test.mjs
+      - run: node --test tests/*.test.mjs
       - uses: actions/upload-pages-artifact@v5
         if: github.ref == 'refs/heads/main'
         with:

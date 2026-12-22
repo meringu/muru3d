@@ -5,8 +5,8 @@ Read `README.md` first: what it is, how it works, and the commands.
 - The geometry is ours, and so is the page: no geometry crates, no JavaScript packages, no bundler. Playwright is only for
   tests.
 - `src/web.rs` is the whole interface between Rust and the page. `site/engine.js` is the only file that calls it.
-- The compiler is pinned by commit in `Cargo.toml`. The library `solid` and the operations list (`tape.rs`) are in
-  [murulang](https://github.com/meringu/murulang).
+- The compiler is pinned by commit in `Cargo.toml`. The operations list (`tape.rs`) is in
+  [murulang](https://github.com/meringu/murulang). The libraries that models import, `solid` and `text`, are in `library/`.
 - A new example needs a line in `site/examples.js` and a picture from `tools/pictures.mjs`. The tests open every example.
 - Browser support: Baseline Widely available, and WebGL 2.
 - Text on the page is plain and says what to do. No history in docs or comments.

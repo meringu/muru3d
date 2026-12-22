@@ -11,11 +11,13 @@ before(async () => { [site, browser] = [await serve(), await launch()]; });
 after(async () => { await browser.close(); site.close(); });
 
 async function visit(options = {}, path = '') {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 760 }, ...(engine === 'chromium' && { permissions: ['clipboard-read', 'clipboard-write'] }), ...options });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 760 }, ...options });
   const page = await context.newPage();
+  // Not every browser lets a test read what was copied.
+  await page.addInitScript(() => { navigator.clipboard.writeText = async text => { window.copied = text; }; });
   page.problems = [];
   page.on('pageerror', e => page.problems.push(e.message));
-  page.on('console', m => ['error', 'warning'].includes(m.type()) && !/GPU stall|GL Driver Message/.test(m.text()) && page.problems.push(m.text()));
+  page.on('console', m => ['error', 'warning'].includes(m.type()) && !/GPU stall|GL Driver Message|execution of microtasks/.test(m.text()) && page.problems.push(m.text()));
   await page.goto(site.url + path);
   await settled(page);
   return page;
@@ -202,8 +204,8 @@ test('changes are kept, and a link carries a copy', async () => {
   assert.equal(await page.inputValue('#name'), 'Shelf holder');
   assert.match(await code(page), /\(80, 32, 6\)/);
   await page.click('#share');
-  await page.waitForFunction(() => /Copied|address bar/.test(document.getElementById('toast').textContent));
-  const link = await page.evaluate(() => navigator.clipboard.readText().catch(() => null)) ?? await page.evaluate(() => location.href);
+  await page.waitForFunction(() => /Copied/.test(document.getElementById('toast').textContent));
+  const link = await page.evaluate(() => window.copied);
   await page.click('#models-button');
   await page.waitForSelector('#models[open]');
   assert.deepEqual(await page.locator('#yours li button:first-child').allTextContents(), ['Shelf holder']);
@@ -216,6 +218,81 @@ test('changes are kept, and a link carries a copy', async () => {
   assert.equal(await other.inputValue('#name'), 'Shelf holder');
   assert.match(await code(other), /\(80, 32, 6\)/);
   await done(other);
+});
+
+test('a locked line keeps its numbers, and steps are round', async () => {
+  const page = await visit();
+  const [x, y] = await middle(page);
+  await page.selectOption('#steps', '5');
+  await drag(page, [x, y - 60], [x + 50, y - 50]);
+  await page.mouse.up();
+  const value = Number(await page.inputValue('#value'));
+  assert.equal(value % 5, 0);
+  await page.click('#lock');
+  assert.match(await code(page), /# locked/);
+  const before = await code(page);
+  await page.waitForTimeout(600);
+  await drag(page, [x, y - 60], [x + 50, y - 50]);
+  await page.mouse.up();
+  const line = text => text.split('\n').find(l => l.includes('# locked'));
+  assert.equal(line(await code(page)), line(before));
+  assert.match(await page.textContent('#choices'), /\(locked\)/);
+  await done(page);
+});
+
+test('measuring, cutting open, checking and laying flat', async () => {
+  const page = await visit();
+  const [x, y] = await middle(page);
+  await page.click('#sizes');
+  await picture(page, 'sizes');
+  assert.match(await page.locator('#lines').textContent(), /70.*32.*30/);
+  await page.click('[data-tool=measure]');
+  await page.mouse.click(x - 100, y + 45);
+  assert.match(await page.textContent('#hint-text'), /mm thick here/);
+  await page.mouse.click(x + 5, y - 70);
+  assert.match(await page.textContent('#hint-text'), /mm apart: .* along x/);
+  await picture(page, 'measure');
+  await page.click('#cut');
+  await page.click('#check');
+  await page.waitForTimeout(900);
+  await picture(page, 'cut');
+  await page.click('#cut');
+  await page.click('[data-look=front]');
+  await page.click('[data-tool=flat]');
+  await page.mouse.click(x, y + 40);
+  await settled(page);
+  assert.match(await code(page), /\(x, y, z\) = solid\.turn_x\(\(a, b, c\), 90\)/);
+  assert.match(await page.textContent('#size'), /^70 × 30 × 32 mm/);
+  await picture(page, 'flat');
+  await done(page);
+});
+
+test('other shapes show where they will go', async () => {
+  const page = await visit();
+  const [x, y] = await middle(page);
+  await page.selectOption('#more', 'letters');
+  await page.mouse.move(x - 100, y + 45);
+  await page.waitForFunction(() => document.querySelector('#lines .new'));
+  await picture(page, 'preview');
+  await page.mouse.click(x - 100, y + 45);
+  await settled(page);
+  assert.match(await code(page), /import "text\.muru"[^]*text\.letters\(/);
+  await picture(page, 'letters');
+  await done(page);
+});
+
+test('several parts go in one file', async () => {
+  const page = await visit();
+  await example(page, 'Panel');
+  await page.click('#export-button');
+  await page.check('[name=parts][value=all]');
+  await page.check('[name=detail][value="100"]');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#make')]);
+  const files = Object.fromEntries(await unzip(new Uint8Array(await readFile(await download.path()))));
+  const model = new TextDecoder().decode(files['3D/3dmodel.model']);
+  assert.deepEqual([...model.matchAll(/<object [^>]*name="(\w+)"/g)].map(m => m[1]), ['panel', 'knob']);
+  assert.equal(model.match(/<item /g).length, 2);
+  await done(page);
 });
 
 test('parts can be made, renamed and deleted', async () => {

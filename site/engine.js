@@ -1,9 +1,13 @@
 // The compiler and the geometry, in WebAssembly. The page and the worker each have one.
 
-export async function load() {
+async function download() {
   const response = await fetch(new URL('muru3d.wasm', import.meta.url));
   if (!response.ok) throw new Error(`muru3d.wasm: ${response.status}`);
-  const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), {});
+  return response.arrayBuffer();
+}
+
+export async function load(file) {
+  const { instance } = await WebAssembly.instantiate(file ?? await download(), {});
   const wasm = instance.exports;
   const encoder = new TextEncoder();
   const numbers = () => new Float64Array(wasm.memory.buffer, wasm.buffer(), 4096);
@@ -56,10 +60,17 @@ export async function load() {
       numbers().set([...target, scale]);
       return wasm.solve_knob(knob);
     },
+    /** How thick the shape is below a point on its surface. NaN if it is thicker than `far`. */
+    thickness(point, normal, far) {
+      numbers().set([...point, ...normal, far]);
+      return wasm.thickness_at();
+    },
     /** Makes triangles, and describes them. */
     make: (across, fewer) => json(wasm.make(across, fewer)),
-    stl: () => bytes(wasm.stl()),
-    model3mf: () => bytes(wasm.model_3mf()),
+    /** Puts what `make` made in the file to export. */
+    keep: name => wasm.keep_part(send(name)),
+    /** The kept parts: an STL file, or the model for a 3MF file. */
+    export: format => bytes(wasm.export(format === 'stl')),
     /** Distances to an STL on a grid, for the graphics card. */
     grid(index, most) {
       const data = bytes(wasm.mesh_grid(index, most));

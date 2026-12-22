@@ -20,11 +20,14 @@ shape(x, y, z) =
 
 `shape` gives the distance from a point to the surface, negative inside. Sizes are in millimetres and z is up.
 
-- Press a surface to see every number that moves it, and pull it or type a value.
-- Add boxes, cylinders, spheres and holes where you press the model.
+- Press a surface to see every number that moves it, and pull it or type a value. Pulls can go in round steps, and a line
+  that ends with `# locked` keeps its numbers.
+- Add shapes where you press the model: boxes, cylinders, holes, slots, letters, holes for screws and threaded inserts.
+- Draw outlines and give them a height, cut threads, and repeat things with lists and recursion.
+- Measure, cut the model open, lay it on another side, and see which walls are thin and which undersides need support.
 - Import STL files. Each one stays in its own file, and the code uses it as one shape: `bracket.shape(p)`.
 - Split a model into parts. `import "knob.muru"` uses the functions that `knob.muru` exports.
-- Export 3MF or STL. Save everything in one `.muru3d` file, which is a zip, or send a link that holds the model.
+- Export 3MF or STL, with all parts side by side in one file if you like. Save everything in one `.muru3d` file, which is a zip, or send a link that holds the model.
 
 Everything runs in the browser. Models are kept there and aren't sent anywhere.
 
@@ -49,7 +52,8 @@ cargo test                              # the geometry
 ./build.sh                              # the site, in dist/
 python3 -m http.server -d dist          # look at it
 npm install --no-save playwright@1.66.0 && npx playwright install chromium
-node --test tests/browser.test.mjs      # use it in a browser
+node --test tests/*.test.mjs            # the code that the page writes, and the page in a browser
+BROWSER=webkit node --test tests/browser.test.mjs   # or firefox
 node tools/pictures.mjs                 # take the pictures of the examples again
 ```
 

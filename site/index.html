@@ -34,25 +34,44 @@
 <main>
   <section id="view" aria-label="Model">
     <canvas id="canvas" tabindex="0" role="application" aria-label="The model. Arrow keys turn it, plus and minus zoom."></canvas>
+    <svg id="lines" aria-hidden="true"></svg>
     <svg id="arrow" aria-hidden="true" hidden><line/><path/></svg>
     <output id="label" hidden></output>
+    <div id="top">
     <div id="tools" role="toolbar" aria-label="Tools">
       <button type="button" data-tool="pull" aria-pressed="true">Pull</button>
       <button type="button" data-tool="box" aria-pressed="false">Box</button>
       <button type="button" data-tool="cylinder" aria-pressed="false">Cylinder</button>
       <button type="button" data-tool="sphere" aria-pressed="false">Sphere</button>
       <button type="button" data-tool="hole" aria-pressed="false">Hole</button>
+      <select id="more" aria-label="More shapes"><option value="">More shapes</option></select>
       <button type="button" id="import">Add STL</button>
+      <button type="button" data-tool="measure" aria-pressed="false">Measure</button>
+      <button type="button" data-tool="flat" aria-pressed="false">Lay flat</button>
     </div>
     <div id="hint"><span id="hint-text"></span> <button type="button" id="middle" hidden>Put it in the middle</button></div>
+    </div>
+    <div id="bottom">
+    <p id="busy" role="status"></p>
+    <p id="size"></p>
+    <div id="cut-row" class="extra" hidden>
+      <label>Cut from the <select id="cut-axis"><option value="1">front</option><option value="0">side</option><option value="2">top</option></select></label>
+      <input id="cut-at" type="range" min="0" max="100" step="0.5" value="50" aria-label="How far in the cut is">
+    </div>
+    <div id="check-row" class="extra" hidden>
+      <span class="steep">Leans out more than 45°: may need support</span>
+      <label class="thin">Thinner than <input id="thinnest" type="number" min="0.1" max="20" step="0.1"> mm</label>
+    </div>
     <div id="look" role="toolbar" aria-label="View">
       <button type="button" data-look="fit">Fit</button>
       <button type="button" data-look="top">Top</button>
       <button type="button" data-look="front">Front</button>
       <button type="button" data-look="side">Side</button>
+      <button type="button" id="sizes" aria-pressed="false">Sizes</button>
+      <button type="button" id="cut" aria-pressed="false">Cut open</button>
+      <button type="button" id="check" aria-pressed="false">Check print</button>
     </div>
-    <p id="size"></p>
-    <p id="busy" role="status"></p>
+    </div>
   </section>
   <section id="side" aria-label="Code">
     <div id="tabs">
@@ -71,7 +90,11 @@
     <div id="knobs">
       <h2 id="knobs-title"></h2>
       <div id="choices" role="group" aria-labelledby="knobs-title"></div>
-      <label id="value-row"><span id="value-name"></span> <input id="value" type="number" step="any"></label>
+      <div id="value-row">
+        <label id="value-label"><span id="value-name"></span> <input id="value" type="number" step="any"></label>
+        <button type="button" id="lock" title="Pulling leaves the numbers on a locked line alone">Lock line</button>
+        <label>Steps <select id="steps"><option value="auto">Fine when close</option><option>0.1</option><option>0.5</option><option>1</option><option>5</option><option>10</option></select></label>
+      </div>
     </div>
   </section>
 </main>
@@ -107,6 +130,11 @@
       <label><input type="radio" name="detail" value="400"> Fine</label>
       <p id="detail" class="soft"></p>
     </fieldset>
+    <fieldset id="parts-row" hidden>
+      <legend>Parts</legend>
+      <label><input type="radio" name="parts" value="open" checked> <span id="parts-open"></span></label>
+      <label><input type="radio" name="parts" value="all"> Side by side: <span id="parts-all"></span></label>
+    </fieldset>
     <p id="export-status" role="status"></p>
     <p class="row"><button id="make" class="main">Download</button> <button type="button" id="cancel-export">Close</button></p>
   </form>
@@ -128,7 +156,9 @@
   <ul>
     <li><b>Pull a surface.</b> The number that controls it changes in the code. The panel under the code lists the other numbers that move the same surface; press one to pull that instead.</li>
     <li><b>Put the cursor in a number.</b> The part of the model that depends on it lights up.</li>
-    <li><b>Add a shape.</b> Pick Box, Cylinder, Sphere or Hole, then press the place where it goes.</li>
+    <li><b>Add a shape.</b> Pick a shape, then press the place where it goes. Near the middle of the model it moves to the exact middle.</li>
+    <li><b>Lock a line.</b> A line that ends with <code># locked</code> keeps its numbers when you pull. The button in the panel adds and removes that.</li>
+    <li><b>Choose steps.</b> With steps of 0.5, pulling stops at 10, 10.5, 11 and so on. Otherwise the steps get finer as you zoom in.</li>
     <li><b>Add an STL.</b> It joins the model as one shape that you can move, cut and blend. Its own sizes can't be pulled, because an STL has only triangles.</li>
     <li><b>Make a part.</b> A file can be used by the others: <code>import "knob.muru"</code> gives you the functions that <code>knob.muru</code> exports.</li>
   </ul>
@@ -139,6 +169,13 @@
     <tr><th scope="row">Zoom</th><td>Scroll or pinch. The closer you are, the finer a pull is.</td></tr>
     <tr><th scope="row">Keys</th><td>Ctrl+Z undoes and Ctrl+Shift+Z redoes. Escape stops a pull. Outside the code, F fits the model in the view. When the view has the focus, arrow keys turn it.</td></tr>
   </table>
+  <h3>Before you print</h3>
+  <ul>
+    <li><b>Measure</b> shows how thick a wall is, and the distance between two places.</li>
+    <li><b>Lay flat</b> turns the model so that the side you press is down.</li>
+    <li><b>Cut open</b> shows the inside. You can pull the surfaces in there too.</li>
+    <li><b>Check print</b> colours walls that are too thin, and undersides that lean out more than 45° and may need support.</li>
+  </ul>
   <h3>Repeat things</h3>
   <p>A list and <code>list.fold</code> put a shape in several places. Add <code>import std/list</code>, and then:</p>
   <pre class="code">list.fold([(10, 5), (-10, 5)], plate, (all, (a, b)) =&gt;

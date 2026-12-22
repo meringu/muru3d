@@ -10,6 +10,20 @@ onmessage = async ({ data: { id, names, changed, task, ...ask } }) => {
   try {
     const engine = await ready;
     engine.setFiles(files);
+    if (task === 'export') {
+      let [triangles, pieces] = [0, 0];
+      for (const file of ask.parts) {
+        if (!engine.compile(file).ok) throw new Error(`There is a mistake in ${file}.`);
+        const made = engine.make(ask.across, true);
+        if (!made.ok) throw new Error(ask.parts.length > 1 ? `${file}: ${made.error}.` : sentence(made.error));
+        triangles += made.triangles;
+        pieces += made.pieces;
+        engine.keep(file.replace('.muru', ''));
+      }
+      const bytes = engine.export(ask.format);
+      postMessage({ id, result: { bytes, triangles, pieces } }, [bytes.buffer]);
+      return;
+    }
     const compiled = engine.compile(ask.file);
     if (!compiled.ok) throw new Error('The model has a mistake in it.');
     if (task === 'grid') {
@@ -18,12 +32,9 @@ onmessage = async ({ data: { id, names, changed, task, ...ask } }) => {
       postMessage({ id, result: grid }, [grid.distances.buffer]);
       return;
     }
-    const result = engine.make(ask.across, task === 'export');
+    const result = engine.make(ask.across, false);
     if (!result.ok) throw new Error(sentence(result.error));
-    if (task === 'export') {
-      result.bytes = ask.format === 'stl' ? engine.stl() : engine.model3mf();
-      postMessage({ id, result }, [result.bytes.buffer]);
-    } else postMessage({ id, result });
+    postMessage({ id, result });
   } catch (e) {
     postMessage({ id, error: e.message });
   }

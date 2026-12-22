@@ -1,6 +1,6 @@
 //! The interface for the page. Numbers go in and out through `BUFFER`; text and files through `DATA`.
 
-use crate::drag::{movers, normal, pick, solve};
+use crate::drag::{movers, normal, pick, solve, thickness};
 use crate::stl::Mesh;
 use crate::{Meshes, SOLID, TEXT, library, mesh, simplify};
 use murulang::diag::Diag;
@@ -18,6 +18,8 @@ struct State {
     shape: Option<Shape>,
     knobs: Vec<f64>,
     made: mesh::Triangles,
+    /// The parts of the next file to export.
+    parts: Vec<(String, mesh::Triangles)>,
 }
 
 thread_local! {
@@ -267,7 +269,7 @@ pub extern "C" fn mesh_grid(i: usize, most: usize) -> usize {
     })
 }
 
-/// Makes triangles for `stl` and `model_3mf`, with this many cubes along the longest side. With `fewer`, flat parts get large triangles. Gives JSON.
+/// Makes triangles, with this many cubes along the longest side. With `fewer`, flat parts get large triangles. Gives JSON.
 #[unsafe(no_mangle)]
 pub extern "C" fn make(across: f64, fewer: bool) -> usize {
     let json = STATE.with_borrow_mut(|s| {
@@ -297,12 +299,49 @@ pub extern "C" fn make(across: f64, fewer: bool) -> usize {
     give(json.unwrap_or_else(|e| format!("{{\"ok\":false,\"error\":{}}}", quote(&e))).into_bytes())
 }
 
+/// Puts what `make` made in the file to export, under the name in the data.
 #[unsafe(no_mangle)]
-pub extern "C" fn stl() -> usize {
-    give(STATE.with_borrow(|s| s.made.stl()))
+pub extern "C" fn keep_part(n: usize) {
+    let name = text(0, n);
+    STATE.with_borrow_mut(|s| {
+        let made = std::mem::take(&mut s.made);
+        s.parts.push((name, made));
+    });
 }
 
+/// The kept parts as a file, side by side: an STL, or the model part of a 3MF.
 #[unsafe(no_mangle)]
-pub extern "C" fn model_3mf() -> usize {
-    give(STATE.with_borrow(|s| s.made.model_3mf()).into_bytes())
+pub extern "C" fn export(stl: bool) -> usize {
+    let (names, mut parts): (Vec<_>, Vec<_>) =
+        STATE.with_borrow_mut(|s| std::mem::take(&mut s.parts)).into_iter().unzip();
+    mesh::lay_out(&mut parts);
+    give(if stl {
+        let mut all = mesh::Triangles::default();
+        for part in parts {
+            let first = all.points.len() as u32;
+            all.points.extend(part.points);
+            all.triangles.extend(part.triangles.iter().map(|t| t.map(|i| i + first)));
+        }
+        all.stl()
+    } else {
+        mesh::model_3mf(&names.into_iter().zip(parts).collect::<Vec<_>>()).into_bytes()
+    })
+}
+
+/// What `make` made, in the data: three `f32`s for each corner, then three `u32`s for each triangle. Returns how many
+/// corners there are.
+#[unsafe(no_mangle)]
+pub extern "C" fn corners() -> usize {
+    STATE.with_borrow(|s| {
+        let points = s.made.points.iter().flatten().flat_map(|c| (*c as f32).to_le_bytes());
+        give(points.chain(s.made.triangles.iter().flatten().flat_map(|i| i.to_le_bytes())).collect());
+        s.made.points.len()
+    })
+}
+
+/// In: a point on the surface, the way it faces, and how far to look. NaN if the shape is thicker than that.
+#[unsafe(no_mangle)]
+pub extern "C" fn thickness_at() -> f64 {
+    let (p, out, [far]) = (read(0), read(3), read(6));
+    STATE.with_borrow(|s| thickness(s.shape.as_ref()?, &s.knobs, &s.meshes, p, out, far)).unwrap_or(f64::NAN)
 }

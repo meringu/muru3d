@@ -4,7 +4,7 @@ use crate::{Vec3, along, length};
 use murulang::shape::Shape;
 use murulang::tape::Outside;
 
-/// Where a ray from `eye` first meets the surface. `ray` has length 1.
+/// Where a ray from `eye` first meets the surface. `ray` has length 1. None if it starts inside the shape.
 pub fn pick(shape: &Shape, knobs: &[f64], outside: &dyn Outside, eye: Vec3, ray: Vec3, far: f64) -> Option<Vec3> {
     let mut t = 0.0;
     for _ in 0..400 {
@@ -12,6 +12,26 @@ pub fn pick(shape: &Shape, knobs: &[f64], outside: &dyn Outside, eye: Vec3, ray:
         let gap = shape.distance(p, knobs, outside);
         if gap.abs() < 1e-6 * far {
             return Some(p);
+        }
+        if t == 0.0 && gap < 0.0 {
+            return None;
+        }
+        t += gap * 0.9;
+        if t > far || !t.is_finite() {
+            return None;
+        }
+    }
+    None
+}
+
+/// How thick the shape is below a point on its surface that faces `out`. None if it is thicker than `far`.
+pub fn thickness(shape: &Shape, knobs: &[f64], outside: &dyn Outside, p: Vec3, out: Vec3, far: f64) -> Option<f64> {
+    let small = 1e-5 * far;
+    let mut t = 10.0 * small;
+    for _ in 0..2000 {
+        let gap = -shape.distance(along(p, out, -t), knobs, outside);
+        if gap < small {
+            return Some(t + gap);
         }
         t += gap * 0.9;
         if t > far || !t.is_finite() {

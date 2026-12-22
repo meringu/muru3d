@@ -2,7 +2,7 @@
 import { squeeze, unsqueeze, unzip, zip } from './zip.js';
 
 const NAME = /^[a-z][a-z0-9_]*\.(muru|stl)$/;
-const TAKEN = ['solid', 'math', 'wasi', 'shape', 'import', 'export', 'from', 'if', 'then', 'else', 'match', 'true', 'false', 'and', 'or', 'not', 'type',
+const TAKEN = ['solid', 'text', 'list', 'math', 'wasi', 'shape', 'import', 'export', 'from', 'if', 'then', 'else', 'match', 'true', 'false', 'and', 'or', 'not', 'type',
   'x', 'y', 'z', 'p'];
 
 /** A name that code can use, made from a file's name, that `used` doesn't have. */
@@ -79,39 +79,67 @@ export const pack3mf = model => zip([
   ['3D/3dmodel.model', model],
 ]);
 
-const nice = n => {
-  const ten = 10 ** Math.floor(Math.log10(n));
-  return [5, 2, 1].find(k => k * ten <= n * 1.0001) * ten;
-};
-const text = (n, digits) => String(Number(n.toFixed(digits)));
+/** Whether a pull leaves the numbers on a line alone. */
+export const locked = line => /#.*\blocked\W*$/.test(line);
 
-/** Code for a new shape where a surface was pressed, for a model whose longest side is `widest`. */
-export function shapeCode(tool, { point, normal }, widest, lib, p) {
-  const size = nice(widest / 4);
-  const fine = Math.max(0, 1 - Math.floor(Math.log10(size)));
-  const axis = normal.map(Math.abs).reduce((best, n, i, all) => n > all[best] + 1e-6 ? i : best, 0);
-  const at = [...point];
-  // A box or a cylinder goes a little way in, so that the two shapes are one.
-  if (tool === 'box' || tool === 'cylinder') at[axis] += Math.sign(normal[axis]) * size * 0.4;
-  let where = `${lib}.move(${p}, (${at.map(c => text(c, fine)).join(', ')}))`;
-  if (axis < 2 && (tool === 'cylinder' || tool === 'hole')) where = `${lib}.along_${'xy'[axis]}(${where})`;
-  const n = f => text(size * f, fine + 1);
-  return {
-    box: () => `${lib}.box(${where}, (${n(1)}, ${n(1)}, ${n(1)}))`,
-    cylinder: () => `${lib}.cylinder(${where}, ${n(0.5)}, ${n(1)})`,
-    sphere: () => `${lib}.sphere(${where}, ${n(0.5)})`,
-    hole: () => `${lib}.cylinder(${where}, ${n(0.25)}, ${text(size * 20, fine)})`,
-  }[tool]();
+/** Locks or unlocks the line that a place in the source is on. */
+export function toggleLock(source, at) {
+  const start = source.lastIndexOf('\n', at - 1) + 1;
+  const end = (source.indexOf('\n', at) + 1 || source.length + 1) - 1;
+  const line = source.slice(start, end);
+  const next = locked(line) ? line.replace(/\s*(#\s*|,\s*|\s)\(?locked\W*$/, '')
+    : line.trimEnd() + (line.includes('#') ? ', locked' : '  # locked');
+  return source.slice(0, start) + next + source.slice(end);
+}
+
+/** Turns the model so that a side that faces `normal` lies on the print bed. Null if the code isn't written in a known way. */
+export function layFlat(source, normal, lib) {
+  const head = source.match(/^shape\((\w+), (\w+), (\w+)\) *= */m);
+  if (!head) return null;
+  const degrees = r => String(Number((r * 180 / Math.PI).toFixed(3)) + 0);
+  const [x, y, z] = normal;
+  // One turn around x and one around y take the direction down to this one.
+  const turns = [['turn_y', degrees(Math.asin(Math.max(-1, Math.min(1, x))))], ['turn_x', degrees(Math.hypot(y, z) < 1e-6 ? 0 : Math.atan2(-y, -z))]]
+    .filter(([, angle]) => angle !== '0' && angle !== '-0');
+  if (!turns.length) return source;
+  const imports = lib ? '' : 'import "solid.muru"\n';
+  lib ??= 'solid';
+  const start = head.index + head[0].length;
+  const rest = source.slice(start);
+  // A model that was turned before begins with a line that does it.
+  const before = rest.match(/^\n  \(x, y, z\) = (.*)(\(\w+, \w+, \w+\))(.*)\n/);
+  const again = before && before[2].slice(1, -1) === head.slice(1, 4).join(', ');
+  let [names, inner, outer, body] = again ? [before[2], before[1], before[3], rest.slice(before[0].length)]
+    : [null, '', '', rest.startsWith('\n') ? rest.slice(1) : `  ${rest}`];
+  if (!again) {
+    if (head.slice(1, 4).join() !== 'x,y,z') return null;
+    const free = ['a, b, c', 'u, v, w', 'x0, y0, z0'].find(n => !n.split(', ').some(w => new RegExp(`\\b${w}\\b`).test(body)));
+    if (!free) return null;
+    names = `(${free})`;
+  }
+  // The new turns happen before the old ones, so they go inside.
+  for (const [turn, angle] of turns.toReversed()) {
+    const same = new RegExp(`${lib}\\.${turn}\\($`);
+    const old = same.test(inner) && outer.match(/^, (-?[\d.]+)\)/);
+    if (old) {
+      const sum = Number(((Number(old[1]) + Number(angle)) % 360).toFixed(3));
+      outer = outer.slice(old[0].length);
+      if (sum) outer = `, ${sum})${outer}`; else inner = inner.replace(same, '');
+    } else [inner, outer] = [`${inner}${lib}.${turn}(`, `, ${angle})${outer}`];
+  }
+  const line = inner ? `  (x, y, z) = ${inner}${names}${outer}\n` : '';
+  const heading = `shape${inner ? names : '(x, y, z)'} =\n`;
+  return `${imports}${source.slice(0, head.index)}${heading}${line}${body}`;
 }
 
 /** Adds a step to the end of a shape. Returns the new source and where the step is in it. */
-export function append(source, ending, how, code) {
+export function append(source, ending, how, code, imports = '') {
   const lib = ending.solid ?? 'solid';
   let before = source.slice(0, ending.end);
   if (ending.brackets) before = `${source.slice(0, ending.start)}(${source.slice(ending.start, ending.end)})`;
   const last = before.slice(before.lastIndexOf('\n') + 1);
   const indent = last.match(/^ */)[0] + (/^ *\|>/.test(last) ? '' : '  ');
-  const head = ending.solid ? '' : 'import "solid.muru"\n';
+  const head = (ending.solid ? '' : 'import "solid.muru"\n') + imports;
   const step = `${indent}|> ${lib}.${how}(${code})`;
   const start = head.length + before.length + 1;
   return { source: `${head}${before}\n${step}${source.slice(ending.end)}`, start, end: start + step.length };

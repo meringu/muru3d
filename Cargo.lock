@@ -12,4 +12,4 @@ dependencies = [
 [[package]]
 name = "murulang"
 version = "0.3.0"
-source = "git+https://github.com/meringu/murulang?rev=4209a1294921d733515342a49344c6aa0d97999f#4209a1294921d733515342a49344c6aa0d97999f"
+source = "git+https://github.com/meringu/murulang?rev=cbdc7fae249e05aa434bcddc398857263497c7d8#cbdc7fae249e05aa434bcddc398857263497c7d8"

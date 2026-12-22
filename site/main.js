@@ -1,6 +1,7 @@
 import { load } from './engine.js';
-import { FRAMES, Renderer, camera, distanceFor, dot, pixelAt, project as toScreen, rayAt } from './render.js';
-import { append, check, fromLink, nameFor, pack, pack3mf, shapeCode, showing, stem, toLink, unpack } from './project.js';
+import { FRAMES, Renderer, camera, distanceFor, dot, kept, pixelAt, project as toScreen, rayAt } from './render.js';
+import { append, check, fromLink, layFlat, locked, nameFor, pack, pack3mf, showing, stem, toLink, toggleLock, unpack } from './project.js';
+import { outline, placed, shapeCode, shapes } from './shapes.js';
 import { blank, examples, fetchExample } from './examples.js';
 import * as store from './store.js';
 
@@ -27,9 +28,23 @@ let listed = [];     // the numbers in the panel
 let grip = null;     // the surface that was last touched: point, normal, movers
 let drag = null;
 let tool = 'pull';
+let hover = null;    // where the pointer would put a new shape
+let ruler = [];      // the places that were measured
 const view = { turn: -1.05, tilt: 0.55, distance: 200, centre: [0, 0, 0] };
 
 const source = () => project.files[project.open];
+
+// Settings that this browser remembers
+const settings = { steps: 'auto', sizes: false, thinnest: 0.8 };
+try {
+  Object.assign(settings, JSON.parse(localStorage.getItem('muru3d')));
+} catch { /* not kept */ }
+function setting(name, value) {
+  settings[name] = value;
+  try {
+    localStorage.setItem('muru3d', JSON.stringify(settings));
+  } catch { /* not kept */ }
+}
 
 // Messages
 
@@ -127,9 +142,12 @@ function paint(now) {
     scale: busy ? busyScale : Math.min(devicePixelRatio, 2),
     floor: bounds ? bounds.low[2] : 0,
     spacing: 10 ** Math.floor(Math.log10(widest / 4)),
+    thinnest: checking ? settings.thinnest : 0,
+    cut: cutPlane(),
     frame: busy ? 0 : frame,
   });
   drawArrow();
+  drawLines();
   if (!busy && ++frame < FRAMES) queued = requestAnimationFrame(paint);
 }
 const widestSide = () => bounds ? Math.max(...bounds.low.map((l, i) => bounds.high[i] - l)) : 50;
@@ -149,6 +167,91 @@ $('look').addEventListener('click', e => {
   if (looks[look]) [view.turn, view.tilt] = looks[look];
   fit();
 });
+
+// Looking at the inside, and checking for printing
+
+let checking = false;
+/** The drawn side of the cut as a plane, or null. */
+function cutPlane() {
+  if ($('cut-row').hidden || !bounds) return null;
+  const axis = Number($('cut-axis').value);
+  // From the front, the near side is where y is low. From the side and from the top, it is where x and z are high.
+  const sign = axis === 1 ? -1 : 1;
+  const [low, high] = sign > 0 ? [bounds.low[axis], bounds.high[axis]] : [bounds.high[axis], bounds.low[axis]];
+  const at = high + (low - high) * $('cut-at').valueAsNumber / 100;
+  return [0, 1, 2].map(i => i === axis ? sign : 0).concat(at * sign);
+}
+$('cut').onclick = () => {
+  $('cut-row').hidden = !$('cut-row').hidden;
+  $('cut').setAttribute('aria-pressed', !$('cut-row').hidden);
+  redraw();
+};
+$('cut-axis').onchange = () => redraw();
+$('cut-at').oninput = () => redraw(true);
+$('check').onclick = () => {
+  checking = !checking;
+  $('check').setAttribute('aria-pressed', checking);
+  $('check-row').hidden = !checking;
+  redraw();
+};
+$('thinnest').value = settings.thinnest;
+$('thinnest').onchange = () => {
+  if ($('thinnest').valueAsNumber > 0) setting('thinnest', $('thinnest').valueAsNumber);
+  $('thinnest').value = settings.thinnest;
+  redraw();
+};
+$('sizes').setAttribute('aria-pressed', settings.sizes);
+$('sizes').onclick = () => {
+  setting('sizes', !settings.sizes);
+  $('sizes').setAttribute('aria-pressed', settings.sizes);
+  redraw();
+};
+
+/** Lines over the picture: sizes, what was measured, and where a new shape goes. */
+function drawLines() {
+  const cam = camera(view);
+  const [w, h] = [canvas.clientWidth, canvas.clientHeight];
+  const seen = p => dot(p.map((c, i) => c - cam.eye[i]), cam.forward) > 0;
+  const to = p => toScreen(cam, p, w, h).map(c => c.toFixed(1)).join(' ');
+  const path = (points, kind) => points.every(seen) ? `<path class="${kind}" d="M${points.map(to).join('L')}"/>` : '';
+  const words = (p, text) => {
+    if (!seen(p)) return '';
+    const [x, y] = toScreen(cam, p, w, h);
+    return `<text x="${Math.min(w - 40, Math.max(40, x)).toFixed(1)}" y="${Math.min(h - 12, Math.max(20, y)).toFixed(1)}">${text}</text>`;
+  };
+  const between = (a, b) => a.map((c, i) => (c + b[i]) / 2);
+  let out = '';
+  if (settings.sizes && bounds && !drag && !stale) {
+    const { low, high } = bounds;
+    const gap = widestSide() * 0.06;
+    // The two sides that face the eye
+    const near = [0, 1].map(i => cam.eye[i] > (low[i] + high[i]) / 2);
+    const [nx, ny] = near.map((n, i) => n ? high[i] + gap : low[i] - gap);
+    const [ex, ey] = near.map((n, i) => n ? high[i] : low[i]);
+    const far = near[1] ? low[1] : high[1];
+    const lines = [
+      [[low[0], ny, low[2]], [high[0], ny, low[2]], [low[0], ey, low[2]], [high[0], ey, low[2]]],
+      [[nx, low[1], low[2]], [nx, high[1], low[2]], [ex, low[1], low[2]], [ex, high[1], low[2]]],
+      [[nx, far, low[2]], [nx, far, high[2]], [ex, far, low[2]], [ex, far, high[2]]],
+    ];
+    lines.forEach(([a, b, from, until], i) => {
+      out += path([a, b], 'size') + path([from, a], 'faint') + path([until, b], 'faint');
+      out += words(between(a, b), format(Number((high[i] - low[i]).toFixed(1))));
+    });
+  }
+  if (tool === 'measure') {
+    if (ruler.length === 2) {
+      const [a, b] = ruler;
+      out += path([a, b], 'ruler') + words(between(a, b), `${format(Number(Math.hypot(...a.map((c, i) => c - b[i])).toFixed(2)))} mm`);
+    }
+    for (const p of ruler.filter(seen)) {
+      const [x, y] = toScreen(cam, p, w, h);
+      out += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5"/>`;
+    }
+  }
+  if (hover && shapes[tool]) out += outline(hover).map(line => path(line, 'new')).join('');
+  $('lines').innerHTML = out;
+}
 
 function drawArrow() {
   const show = grip && hot >= 0 && tool === 'pull' && !stale;
@@ -521,12 +624,13 @@ function showKnobs() {
   $('knobs-title').textContent = stale ? 'Correct the code to go on'
     : !listed.length ? 'Pull a surface, or put the cursor in a number'
       : grip ? 'Numbers that move this surface' : listed.length > 1 ? 'Numbers of the new shape' : 'The number at the cursor';
-  $('value-row').hidden = hot < 0;
+  $('knobs').classList.toggle('idle', hot < 0);
+  $('value-label').hidden = $('lock').hidden = hot < 0;
   const focused = $('choices').contains(document.activeElement) ? [...$('choices').children].indexOf(document.activeElement) : -1;
   $('choices').replaceChildren(...listed.map(k => {
     const b = document.createElement('button');
     b.type = 'button';
-    b.textContent = title(k);
+    b.textContent = title(k) + (isLocked(k) ? ' (locked)' : '');
     b.title = `Line ${source().slice(0, model.knobs[k].start).split('\n').length}`;
     b.setAttribute('aria-pressed', k === hot);
     b.onclick = () => {
@@ -537,9 +641,25 @@ function showKnobs() {
   }));
   $('choices').children[focused]?.focus();
   if (hot < 0) return;
+  $('lock').textContent = isLocked(hot) ? 'Unlock line' : 'Lock line';
   $('value-name').textContent = model.knobs[hot].label.replaceAll('_', ' ') || 'value';
   if (document.activeElement !== $('value')) $('value').value = format(values[hot]);
 }
+
+function lineOf(k) {
+  const [text, { start }] = [source(), model.knobs[k]];
+  return text.slice(text.lastIndexOf('\n', start) + 1, (text.indexOf('\n', start) + 1 || text.length + 1) - 1);
+}
+const isLocked = k => !stale && locked(lineOf(k));
+$('lock').onclick = () => {
+  if (hot < 0) return;
+  const at = model.knobs[hot].start;
+  remember();
+  setSource(toggleLock(source(), at));
+  compile();
+};
+$('steps').value = settings.steps;
+$('steps').onchange = () => setting('steps', $('steps').value);
 
 /** Scrolls the code so that a number can be seen. */
 function reveal({ start }) {
@@ -564,16 +684,22 @@ $('value').addEventListener('change', () => {
 
 const hints = {
   pull: '',
-  box: 'Press the model where the box goes.',
-  cylinder: 'Press the model where the cylinder goes.',
-  sphere: 'Press the model where the sphere goes.',
-  hole: 'Press the model where the hole goes. It goes right through.',
+  measure: 'Press the model to see how thick it is there. Press a second place for the distance.',
+  flat: 'Press the side that should lie on the print bed.',
 };
+for (const [kind, { name, cut }] of Object.entries(shapes)) {
+  hints[kind] = `Press the model where the ${name[1] === '3' ? name : name.toLowerCase()} ${kind === 'letters' ? 'go' : 'goes'}.${cut && !['screw', 'insert'].includes(kind) ? ' It goes right through.' : ''}`;
+  if (!$('tools').querySelector(`[data-tool=${kind}]`)) $('more').add(new Option(name, kind));
+}
 function setTool(name) {
   tool = name;
+  [hover, ruler] = [null, []];
   for (const b of $('tools').querySelectorAll('[data-tool]')) b.setAttribute('aria-pressed', b.dataset.tool === name);
+  const other = shapes[name] && [...$('more').options].some(o => o.value === name);
+  $('more').value = other ? name : '';
+  $('more').classList.toggle('chosen', !!other);
   $('hint-text').textContent = hints[name];
-  $('middle').hidden = name === 'pull';
+  $('middle').hidden = !shapes[name];
   canvas.classList.toggle('adding', name !== 'pull');
   canvas.classList.remove('surface');
   redraw();
@@ -582,9 +708,10 @@ $('tools').addEventListener('click', e => {
   const name = e.target.dataset.tool;
   if (name) setTool(name === tool ? 'pull' : name);
 });
+$('more').onchange = () => setTool($('more').value || 'pull');
 $('middle').onclick = () => {
   const middle = bounds ? bounds.low.map((l, i) => (l + bounds.high[i]) / 2) : [0, 0, 0];
-  if (bounds && tool !== 'hole') middle[2] = bounds.high[2];
+  if (bounds && (!shapes[tool].cut || shapes[tool].faces)) middle[2] = bounds.high[2];
   add({ point: middle, normal: [0, 0, 1] });
 };
 
@@ -597,9 +724,11 @@ function ending() {
 function add(hit) {
   const end = ending();
   if (!end) return;
-  const kind = tool;
-  const how = kind === 'hole' ? 'cut' : 'join';
-  const added = append(source(), end, how, shapeCode(kind, hit, widestSide(), end.solid ?? 'solid', end.point));
+  const place = placed(tool, hit, widestSide());
+  const letters = source().match(/^import "text\.muru"(?: as (\w+))?/m);
+  const added = append(source(), end, place.shape.cut ? 'cut' : 'join',
+    shapeCode(place, end.solid ?? 'solid', end.point, letters?.[1] ?? 'text'),
+    place.shape.imports && !letters ? 'import "text.muru"\n' : '');
   remember();
   setSource(added.source);
   [grip, hot, listed] = [null, -1, []];
@@ -611,7 +740,49 @@ function add(hit) {
   const first = inside.find(k => !['right', 'back', 'up'].includes(k.label));
   choose(first?.i ?? listed[0] ?? -1);
   if (hot >= 0) reveal(model.knobs[hot]);
-  $('announce').textContent = `Added a ${kind}.`;
+  $('announce').textContent = `Added: ${place.shape.name}.`;
+}
+
+/** Moves a place that is nearly in the middle of the model, or level with the origin, to there. */
+function aligned(hit) {
+  const reach = 8 * pixelAt(camera(view), hit.point, canvas.clientHeight);
+  const point = hit.point.map((c, i) => {
+    if (Math.abs(hit.normal[i]) > 0.7) return c;
+    const close = [0, bounds && (bounds.low[i] + bounds.high[i]) / 2].filter(m => m !== null && Math.abs(c - m) < reach);
+    return close[0] ?? c;
+  });
+  return { ...hit, point };
+}
+
+function measureAt(hit) {
+  ruler = ruler.length === 1 ? [ruler[0], hit.point] : [hit.point];
+  const mm = v => format(Number(Math.abs(v).toFixed(2)));
+  if (ruler.length === 2) {
+    const [a, b] = ruler;
+    const by = b.map((c, i) => c - a[i]);
+    $('hint-text').textContent = `${mm(Math.hypot(...by))} mm apart: ${mm(by[0])} along x, ${mm(by[1])} along y, ${mm(by[2])} up.`;
+  } else {
+    const thick = engine.thickness(hit.point, hit.normal, 4000);
+    $('hint-text').textContent = `${Number.isFinite(thick) ? `${mm(thick)} mm thick here. ` : ''}Press a second place for the distance.`;
+  }
+  redraw();
+}
+
+function flatten({ normal }, [x, y]) {
+  // A curved place, such as a rounded edge, stands for the straight side next to it.
+  const around = [[6, 0], [-6, 0], [0, 6], [0, -6]].map(([a, b]) => pickAt([x + a, y + b])).filter(Boolean);
+  const axis = normal.map(Math.abs).reduce((best, n, i, all) => n > all[best] ? i : best, 0);
+  if (Math.abs(normal[axis]) > 0.85 && around.some(h => dot(h.normal, normal) < 0.9998)) {
+    normal = normal.map((n, i) => i === axis ? Math.sign(n) : 0);
+  }
+  const next = layFlat(source(), normal, model.ending?.solid);
+  if (next === null) return toast('Muru3D can only turn a model that begins with shape(x, y, z) =.');
+  setTool('pull');
+  if (next === source()) return toast('That side is down already.');
+  remember();
+  setSource(next);
+  [grip, hot, listed, fitNext, bounds] = [null, -1, [], true, null];
+  compile();
 }
 
 // Pointer
@@ -624,7 +795,10 @@ const rayTo = (cam, [x, y]) => rayAt(cam, x, y, canvas.clientWidth, canvas.clien
 const pickAt = at => {
   if (stale || shown?.model !== model) return null;
   const cam = camera(view);
-  return engine.pick(cam.eye, rayTo(cam, at), cam.far);
+  const ray = rayTo(cam, at);
+  const plane = cutPlane();
+  const part = plane ? kept(cam.eye, ray, cam.far, plane) : cam;
+  return part && engine.pick(part.eye, ray, part.far);
 };
 
 /** How far along the arrow the pointer is: the point on that line closest to the pointer's ray. */
@@ -658,12 +832,12 @@ canvas.addEventListener('pointerdown', e => {
   const hit = pickAt(at);
   if (!hit) return;
   // Touching a surface again keeps the number that was chosen for it, if that number still moves it.
-  const keep = grip?.movers.length && hit.movers.some(m => m.knob === hot);
+  const keep = grip?.movers.length && hit.movers.some(m => m.knob === hot) && !isLocked(hot);
   grip = hit;
   listed = hit.movers.map(m => m.knob);
-  choose(keep ? hot : listed[0] ?? -1);
+  choose(keep ? hot : listed.find(k => !isLocked(k)) ?? -1);
   if (hot < 0) {
-    toast('No number in this file moves this surface.');
+    toast(listed.length ? 'Every number that moves this surface is locked.' : 'No number in this file moves this surface.');
     return;
   }
   reveal(model.knobs[hot]);
@@ -681,6 +855,11 @@ canvas.addEventListener('pointermove', e => {
   const [at, before] = [place(e), touches.get(e.pointerId)];
   if (!before) {
     if (e.pointerType === 'mouse' && tool === 'pull') canvas.classList.toggle('surface', !!pickAt(at)?.movers.length);
+    if (e.pointerType === 'mouse' && shapes[tool]) {
+      const hit = pickAt(at);
+      hover = hit && placed(tool, aligned(hit), widestSide());
+      drawLines();
+    }
     return;
   }
   if (press && Math.hypot(at[0] - press[0], at[1] - press[1]) > 4) press = null;
@@ -725,9 +904,11 @@ function pull(at) {
   const exact = engine.solve(hot, target, view.distance);
   drag.stuck = !Number.isFinite(exact);
   if (!drag.stuck) {
-    // Round to what the pointer can aim at from here: closer in means finer steps.
-    const digits = Math.max(0, Math.min(6, Math.round(-Math.log10(drag.pixel / Math.abs(drag.speed)))));
-    const value = Number(exact.toFixed(digits));
+    // Unless steps were chosen, round to what the pointer can aim at from here: closer in means finer steps.
+    const aim = drag.pixel / Math.abs(drag.speed);
+    const ten = 10 ** Math.max(-6, Math.min(0, Math.floor(Math.log10(aim))));
+    const fine = settings.steps === 'auto' ? [ten, 5 * ten, 10 * ten].find(s => s >= aim * 0.7) ?? ten : Number(settings.steps);
+    const value = Number((Math.round(exact / Math.min(fine, 1e3)) * fine).toFixed(6));
     drag.now = target;
     values[hot] = value;
     engine.setKnob(hot, value);
@@ -775,7 +956,11 @@ for (const type of ['pointerup', 'pointercancel']) {
         }
       } else {
         const hit = pickAt(at);
-        if (hit) add(hit); else if (!stale) toast(`There is nothing here to put a ${tool} on.`);
+        if (!hit) {
+          if (!stale) toast('There is no surface here.');
+        } else if (tool === 'measure') measureAt(hit);
+        else if (tool === 'flat') flatten(hit, at);
+        else add(aligned(hit));
       }
     }
     press = null;
@@ -795,6 +980,12 @@ canvas.addEventListener('keydown', e => {
   if (!keys[e.key] || e.ctrlKey || e.metaKey) return;
   e.preventDefault();
   keys[e.key]();
+});
+
+canvas.addEventListener('pointerleave', () => {
+  if (!hover) return;
+  hover = null;
+  drawLines();
 });
 
 new ResizeObserver(() => redraw()).observe(canvas);
@@ -1072,6 +1263,12 @@ function describeExport() {
 $('export-button').onclick = () => {
   if (stale) return toast('Correct the code first, then export.');
   $('export-status').textContent = '';
+  const parts = Object.keys(project.files).filter(n => /^export shape\b/m.test(n.endsWith('.muru') ? project.files[n] : ''));
+  $('parts-row').hidden = parts.length < 2;
+  if (parts.length < 2) $('export-form').elements.parts.value = 'open';
+  $('parts-open').textContent = project.open;
+  $('parts-all').textContent = parts.join(', ');
+  $('parts-all').dataset.parts = parts.join(' ');
   describeExport();
   $('exporting').showModal();
 };
@@ -1085,11 +1282,12 @@ $('export-form').addEventListener('submit', async e => {
   $('export-status').textContent = 'Working…';
   const format = new FormData($('export-form')).get('format');
   try {
-    const { bytes, triangles, pieces } = await ask('export', { across: cubes(), format });
+    const parts = new FormData($('export-form')).get('parts') === 'all' ? $('parts-all').dataset.parts.split(' ') : [project.open];
+    const { bytes, triangles, pieces } = await ask('export', { across: cubes(), format, parts });
     const file = format === 'stl' ? new Blob([bytes]) : await pack3mf(bytes);
     download(file, `${fileName()}.${format}`);
     const size = file.size > 1e6 ? `${(file.size / 1e6).toFixed(1)} MB` : `${Math.ceil(file.size / 1e3)} kB`;
-    $('export-status').textContent = `Done: ${triangles.toLocaleString()} triangles, ${size}.${pieces > 1 ? ` The model is in ${pieces} pieces that don't touch.` : ''}`;
+    $('export-status').textContent = `Done: ${triangles.toLocaleString()} triangles, ${size}.${pieces > parts.length ? ` It has ${pieces} pieces that don't touch.` : ''}`;
   } catch (error) {
     $('export-status').textContent = error.message;
   }

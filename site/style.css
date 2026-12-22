@@ -17,12 +17,13 @@
 .soft { color: var(--soft); }
 body { margin: 0; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr); font: 15px/1.5 system-ui, sans-serif; color: var(--text); background: var(--back); overflow: hidden; }
 a { color: var(--hot); }
-button, input { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 12px; }
-button { cursor: pointer; white-space: nowrap; }
+button, input, select { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 12px; }
+button, select { cursor: pointer; }
+button { white-space: nowrap; }
 button:hover { border-color: var(--edge); }
 button:disabled { opacity: .45; cursor: default; }
 button.main { background: var(--main); border-color: var(--main); color: light-dark(#fff, #16100c); font-weight: 600; }
-button[aria-pressed=true] { background: var(--mark); border-color: var(--hot); }
+button[aria-pressed=true], .chosen { background: var(--mark); border-color: var(--hot); }
 :focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
 code, .code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .92em; }
 
@@ -41,19 +42,35 @@ main { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); mi
 #canvas.surface { cursor: pointer; }
 #canvas.adding { cursor: crosshair; }
 #canvas.pulling, #canvas:active { cursor: grabbing; }
-#arrow { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#lines, #arrow { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#lines path { fill: none; stroke: var(--text); stroke-width: 1.25; }
+#lines .faint { opacity: .35; }
+#lines .ruler { stroke: var(--hot); stroke-width: 2.5; }
+#lines .new { stroke: var(--hot); stroke-width: 1.5; stroke-linejoin: round; }
+#lines circle { fill: var(--hot); stroke: var(--panel); stroke-width: 2; }
+#lines text { font-weight: 600; font-variant-numeric: tabular-nums; text-anchor: middle; dominant-baseline: middle; fill: var(--text); stroke: var(--back); stroke-width: 5; paint-order: stroke; stroke-linejoin: round; }
 #arrow line { stroke: var(--hot); stroke-width: 3; }
 #arrow path { fill: var(--hot); }
 #label { position: absolute; left: 0; top: 0; padding: 2px 8px; border-radius: 6px; background: var(--panel); border: 1px solid var(--hot); font-weight: 600; pointer-events: none; white-space: nowrap; }
-#tools, #look { position: absolute; display: flex; flex-wrap: wrap; gap: 6px; }
-#tools { left: 12px; top: 12px; right: 12px; }
-#look { right: 12px; bottom: 12px; }
+#top { position: absolute; inset: 12px 12px auto; display: grid; gap: 8px; pointer-events: none; }
+#bottom { position: absolute; inset: auto 12px 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; justify-items: end; pointer-events: none; }
+#top > *, #bottom > * { pointer-events: auto; }
+#tools, #look { display: flex; flex-wrap: wrap; gap: 6px; }
+#look { justify-content: end; }
+.extra { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; padding: 6px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; font-size: 14px; }
+.extra select, .extra input { padding: 2px 6px; }
+.extra input[type=range] { width: 180px; padding: 0; accent-color: var(--main); }
+#thinnest { width: 4.5em; }
+.steep::before, .thin::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 6px; border-radius: 3px; background: #ec4a3c; }
+.thin::before { background: #9a55ee; }
 #look button { padding: 3px 10px; font-size: 14px; }
-#hint { position: absolute; left: 12px; top: 58px; max-width: 34em; color: var(--soft); pointer-events: none; }
+#hint { max-width: 34em; }
+#top #hint { pointer-events: none; }
+#hint-text:not(:empty) { padding: 3px 10px; border-radius: 6px; background: var(--panel); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 #hint button { pointer-events: auto; padding: 1px 10px; }
-#size, #busy { position: absolute; left: 12px; margin: 0; pointer-events: none; }
-#size { bottom: 14px; font-variant-numeric: tabular-nums; }
-#busy { bottom: 42px; color: var(--soft); }
+#bottom p { margin: 0; justify-self: start; pointer-events: none; }
+#size { font-variant-numeric: tabular-nums; }
+#busy { color: var(--soft); }
 
 #side { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; min-height: 0; min-width: 0; background: var(--panel); border-left: 1px solid var(--line); }
 #tabs { display: flex; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--line); overflow-x: auto; }
@@ -87,7 +104,9 @@ main { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); mi
 #knobs h2 { margin: 0 0 8px; font-size: 14px; }
 #choices { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; max-height: 76px; overflow: auto; }
 #choices button { padding: 3px 10px; font-variant-numeric: tabular-nums; }
-#value { width: 8em; margin-left: 6px; border-color: var(--edge); }
+#value-row { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+#value-row select, #lock { padding-block: 3px; }
+#value { width: 7em; margin-left: 6px; border-color: var(--edge); }
 
 dialog { width: min(680px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; padding: 20px 24px; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
 dialog::backdrop { background: #0008; }
@@ -131,13 +150,16 @@ body.dropping::after { content: "Drop to open"; position: fixed; inset: 0; z-ind
   main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1.15fr) minmax(0, 1fr); }
   #side { border-left: 0; border-top: 1px solid var(--line); }
   #tools { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
-  #hint { font-size: 14px; right: 12px; }
+  #hint { font-size: 14px; }
+  #tools > * { flex: none; }
+  #look { flex-wrap: nowrap; }
   #knobs { min-height: 0; padding-block: 8px; }
+  #knobs.idle #value-row { display: none; }
   #choices { flex-wrap: nowrap; overflow-x: auto; }
   #look [data-look=front], #look [data-look=side], #look [data-look=top] { display: none; }
 }
 @media (pointer: coarse) {
-  button { min-height: 40px; }
+  button, select { min-height: 40px; }
   #look button, #choices button, #hint button { min-height: 36px; }
   #code { font-size: 16px; }
   #editor pre, #editor #code { font-size: 16px; }

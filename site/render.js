@@ -26,13 +26,16 @@ precision highp float;
 precision highp int;
 uniform vec3 eye, right, up, forward;
 uniform vec2 size, jitter;
-uniform float far, dark, floorAt, spacing;
+uniform float far, dark, floorAt, spacing, thinnest;
+uniform vec4 cut;
 uniform int hot;
 uniform float value[${Math.max(count, 1)}];
 float knob[${Math.max(count, 1)}];
 out vec4 color;
 ${meshes.length ? outside(meshes) : ''}
 ${glsl}
+// Beyond the cut nothing is drawn.
+float model(vec3 p) { return max(shape(p), dot(p, cut.xyz) - cut.w); }
 float grid(vec2 p, float every, float width) {
   vec2 d = abs(fract(p / every - .5) - .5) * every;
   return 1.0 - smoothstep(width * .6, width * 1.6, min(d.x, d.y));
@@ -45,7 +48,7 @@ void main() {
   float t = 0.0;
   bool found = false;
   for (int i = 0; i < 260 && t < far; i++) {
-    float gap = shape(eye + ray * t);
+    float gap = model(eye + ray * t);
     if (gap < .0003 * t) { found = true; break; }
     t += gap * .92;
   }
@@ -56,7 +59,7 @@ void main() {
     float line = max(grid(p.xy, spacing, width) * .35, grid(p.xy, spacing * 10.0, width) * .8);
     float fade = 1.0 - smoothstep(.15, .5, ground / far);
     if (eye.z > floorAt) {
-      float shade = clamp(shape(p) / (spacing * 1.5), 0.0, 1.0);
+      float shade = clamp(model(p) / (spacing * 1.5), 0.0, 1.0);
       back *= mix(mix(.8, .6, dark), 1.0, shade);
       found = false;
     }
@@ -68,22 +71,32 @@ void main() {
   vec3 n = vec3(0);
   for (int i = 0; i < 4; i++) {
     vec3 way = 2.0 * vec3(((i + 3) >> 1) & 1, (i >> 1) & 1, i & 1) - 1.0;
-    n += way * shape(p + way * e);
+    n += way * model(p + way * e);
   }
   n = normalize(n);
   float open = 0.0;
   for (int i = 1; i <= 4; i++) {
     float reach = float(i * i) * .0045 * far / 4.0;
-    open += clamp(shape(p + n * reach) / reach, 0.0, 1.0) * .25;
+    open += clamp(model(p + n * reach) / reach, 0.0, 1.0) * .25;
   }
   float sky = .5 + .5 * n.z;
   float sun = max(dot(n, normalize(vec3(.45, -.65, .85))), 0.0);
   float head = max(dot(n, -ray), 0.0);
   vec3 base = vec3(.58, .65, .72);
+  bool inside = dot(p, cut.xyz) - cut.w > shape(p);
+  if (inside) {
+    float stripe = fract((p.x + p.y + p.z) / spacing * 2.0);
+    base = mix(vec3(.86, .72, .42), vec3(.7, .55, .28), smoothstep(.45, .5, stripe) - smoothstep(.95, 1.0, stripe));
+  } else if (thinnest > 0.0) {
+    if (n.z < -.72 && p.z > floorAt + .3) base = vec3(.93, .26, .2);
+    for (int i = 1; i <= 4; i++) {
+      if (shape(p - n * thinnest * float(i) * .25) > .02 * thinnest) base = vec3(.6, .3, .95);
+    }
+  }
   if (hot >= 0) {
     float change = .004 * t;
     knob[hot] += change;
-    float speed = abs(shape(p)) / change;
+    float speed = inside ? 0.0 : abs(shape(p)) / change;
     base = mix(base, vec3(1.0, .5, .18), .85 * smoothstep(.35, .55, speed));
   }
   vec3 lit = base * (.2 + .3 * sky + .5 * sun + .14 * head) * mix(.55, 1.0, open);
@@ -124,6 +137,14 @@ export const pixelAt = (cam, p, height) => 2 * LENS * dot(p.map((c, i) => c - ca
 
 /** How far away the camera has to be to see a ball of this radius. */
 export const distanceFor = (radius, width, height) => radius / Math.sin(Math.atan(LENS * Math.min(1, width / height)));
+
+/** The part of a ray that is on the drawn side of a cut: where it starts and how long it is. Null if there is none. */
+export function kept(eye, ray, far, [x, y, z, at]) {
+  const [ahead, speed] = [dot(eye, [x, y, z]) - at, dot(ray, [x, y, z])];
+  const meets = -ahead / speed;
+  if (ahead > 0) return speed < 0 && meets < far ? { eye: eye.map((c, i) => c + ray[i] * meets), far: far - meets } : null;
+  return { eye, far: speed > 0 ? Math.min(far, meets) : far };
+}
 
 /** Frames that are blended into one still picture, each moved by part of a pixel. */
 export const FRAMES = 12;
@@ -190,7 +211,7 @@ export class Renderer {
   }
 
   /** `frame` counts from 0; each one makes a still picture smoother. */
-  draw(cam, { values, hot, dark, scale, floor, spacing, frame }) {
+  draw(cam, { values, hot, dark, scale, floor, spacing, thinnest, cut, frame }) {
     const { gl, canvas } = this;
     if (!this.program) return;
     const [w, h] = [canvas.clientWidth, canvas.clientHeight].map(n => Math.max(1, Math.round(n * scale)));
@@ -205,6 +226,8 @@ export class Renderer {
     gl.uniform1f(at('dark'), dark ? 1 : 0);
     gl.uniform1f(at('floorAt'), floor);
     gl.uniform1f(at('spacing'), spacing);
+    gl.uniform1f(at('thinnest'), thinnest);
+    gl.uniform4fv(at('cut'), cut ?? [0, 0, 0, 1e9]);
     gl.uniform1i(at('hot'), hot);
     if (values.length) gl.uniform1fv(at('value'), values);
     this.using.forEach(([i, name], unit) => {

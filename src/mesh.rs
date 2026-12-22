@@ -446,22 +446,52 @@ impl Triangles {
         out
     }
 
-    /// The model part of a 3MF file, standing on z = 0.
-    pub fn model_3mf(&self) -> String {
-        use std::fmt::Write;
-        let mut out = String::with_capacity(self.points.len() * 48 + self.triangles.len() * 48);
-        out += "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" \
-                xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\
-                <metadata name=\"Application\">Muru3D</metadata>\
-                <resources><object id=\"1\" type=\"model\"><mesh><vertices>\n";
-        let floor = self.size().0[2];
-        for [x, y, z] in &self.points {
-            writeln!(out, "<vertex x=\"{x:.5}\" y=\"{y:.5}\" z=\"{:.5}\"/>", z - floor).unwrap();
+    /// Moves every point.
+    pub fn shift(&mut self, by: Vec3) {
+        self.points.iter_mut().for_each(|p| *p = along(*p, by, 1.0));
+    }
+}
+
+/// Stands parts on z = 0 in rows, with a gap between them. One part stays where it is, apart from its height.
+pub fn lay_out(parts: &mut [Triangles]) {
+    let sizes: Vec<(Vec3, Vec3)> = parts.iter().map(|p| p.size()).collect();
+    let gap = 5.0;
+    let wide = |(low, high): &(Vec3, Vec3)| [high[0] - low[0] + gap, high[1] - low[1] + gap];
+    let area: f64 = sizes.iter().map(|s| wide(s).iter().product::<f64>()).sum();
+    let widest = sizes.iter().map(|s| wide(s)[0]).fold(area.sqrt() * 1.2, f64::max);
+    let (mut x, mut y, mut deep) = (0.0, 0.0, 0.0f64);
+    let alone = parts.len() == 1;
+    for (part, size) in parts.iter_mut().zip(&sizes) {
+        let ([w, d], low) = (wide(size), size.0);
+        if x > 0.0 && x + w > widest + 1e-9 {
+            (x, y, deep) = (0.0, y + deep, 0.0);
+        }
+        part.shift(if alone { [0.0, 0.0, -low[2]] } else { [x - low[0], y - low[1], -low[2]] });
+        x += w;
+        deep = deep.max(d);
+    }
+}
+
+/// The model part of a 3MF file, with one object for each part.
+pub fn model_3mf(parts: &[(String, Triangles)]) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(parts.iter().map(|(_, t)| (t.points.len() + t.triangles.len()) * 48).sum());
+    out += "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" \
+            xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\
+            <metadata name=\"Application\">Muru3D</metadata><resources>";
+    for (i, (name, part)) in parts.iter().enumerate() {
+        let name = name.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;");
+        writeln!(out, "<object id=\"{}\" type=\"model\" name=\"{name}\"><mesh><vertices>", i + 1).unwrap();
+        for [x, y, z] in &part.points {
+            writeln!(out, "<vertex x=\"{x:.5}\" y=\"{y:.5}\" z=\"{z:.5}\"/>").unwrap();
         }
         out += "</vertices><triangles>\n";
-        for [a, b, c] in &self.triangles {
+        for [a, b, c] in &part.triangles {
             writeln!(out, "<triangle v1=\"{a}\" v2=\"{b}\" v3=\"{c}\"/>").unwrap();
         }
-        out + "</triangles></mesh></object></resources><build><item objectid=\"1\"/></build></model>\n"
+        out += "</triangles></mesh></object>";
     }
+    out += "</resources><build>";
+    (1..=parts.len()).for_each(|i| write!(out, "<item objectid=\"{i}\"/>").unwrap());
+    out + "</build></model>\n"
 }
