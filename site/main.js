@@ -4,7 +4,8 @@ import { append, check, edgeChoices, fromLink, layFlat, locked, moves, nameFor, 
 import { outline, placed, shapeCode, shapes } from './shapes.js';
 import { blank, examples, fetchExample } from './examples.js';
 import { folder, readFolder, watchFolder, writeFolder } from './folder.js';
-import { Photo } from './photo.js';
+import { Photo, lookOf, starting } from './photo.js';
+import { shoot } from './shoot.js';
 import * as store from './store.js';
 
 const $ = id => document.getElementById(id);
@@ -1414,7 +1415,6 @@ $('exporting').addEventListener('close', () => exporting && stopWorker('Stopped.
 // Pictures
 
 const PASSES = 400;
-const simple = { setting: 'studio', backdrop: '#e9e6df', material: 'satin', colour: '#d9601c', layer: '0', light: '-50', lens: '60', blur: '10', size: '1600x1200' };
 let photo = null;      // the renderer, from the first picture on
 let photoOf = null;    // the model that it has
 let scene = null;      // where its camera is
@@ -1427,15 +1427,14 @@ function takePhoto(quick = false) {
   clearTimeout(photoTimer);
   if (!scene || !photoOf) return;
   const f = photoForm();
-  let [width, height] = f.size.split('x').map(Number);
+  const look = lookOf(f);
+  let { width, height } = look;
   $('photo-canvas').style.setProperty('--shape', width / height);
   const scale = quick ? Math.min(1, 360 / Math.max(width, height)) : 1;
   [width, height] = [width, height].map(n => Math.round(n * scale));
   if (quick) photoTimer = setTimeout(takePhoto, 350);
   const passes = quick ? 6 : PASSES;
-  photo.take({ view: scene, values, low: bounds.low, high: bounds.high, width, height, setting: f.setting === 'photo' && !hasPhoto ? 'studio' : f.setting,
-    material: f.material, colour: f.colour, backdrop: f.backdrop, layer: Number(f.layer), light: f.light * Math.PI / 180,
-    lens: 0.55 * (0.12 / 0.55) ** (f.lens / 100), blur: (f.blur / 100) ** 2 }, passes, done => {
+  photo.take({ ...look, view: scene, values, low: bounds.low, high: bounds.high, width, height, setting: f.setting === 'photo' && !hasPhoto ? 'studio' : f.setting }, passes, done => {
     if (!quick) $('photo-status').textContent = done < PASSES ? `${Math.round(done / PASSES * 100)}% done. Download it whenever it looks good.` : 'Done.';
   }).catch(e => $('photo-status').textContent = e.message);
 }
@@ -1452,7 +1451,7 @@ $('photo-button').onclick = attempt(async () => {
   if ($('photo').open) return;
   if (stale || !bounds) throw new Error(stale ? 'Correct the code first, then make a picture.' : 'The model has no size, so there is nothing to show.');
   const form = $('photo-form').elements;
-  for (const [name, value] of Object.entries({ ...simple, ...settings.photo })) form[name].value = value;
+  for (const [name, value] of Object.entries({ ...starting, ...settings.photo })) form[name].value = value;
   // A photo isn't kept, so it has to be chosen again.
   if (form.setting.value === 'photo' && !hasPhoto) form.setting.value = 'studio';
   photoRows();
@@ -1482,11 +1481,7 @@ $('photo-picker').onchange = attempt(async () => {
   $('photo-picker').value = '';
   if (!file) return;
   try {
-    const whole = await createImageBitmap(file);
-    const scale = Math.min(1, 4096 / Math.max(whole.width, whole.height));
-    const sheet = new OffscreenCanvas(Math.round(whole.width * scale), Math.round(whole.height * scale));
-    sheet.getContext('2d').drawImage(whole, 0, 0, sheet.width, sheet.height);
-    photo.setPhoto(sheet);
+    await photo.openPhoto(file);
   } catch {
     $('photo-status').textContent = `${file.name} isn't a picture that this browser can open.`;
     return;
@@ -1616,7 +1611,7 @@ async function openFolder() {
     await idle();
     if (file in project.files && file !== project.open) openFile(file);
   };
-  watchFolder(() => turn = turn.then(attempt(changed)), file => turn = turn.then(() => show(file)));
+  watchFolder(() => turn = turn.then(attempt(changed)), file => turn = turn.then(() => show(file)), shoot);
 }
 
 startRenderer();

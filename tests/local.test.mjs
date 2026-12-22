@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { launch, settled } from './serve.mjs';
+import { chromium, launch, settled } from './serve.mjs';
 
 const BRACKET = await readFile(new URL('../examples/bracket.muru', import.meta.url), 'utf8');
 let folder, program, address, browser;
@@ -21,16 +21,19 @@ function ask(method, params) {
 }
 async function use(name, args = {}) {
   const { result } = await ask('tools/call', { name, arguments: args });
-  if (process.env.PICTURES && name === 'look' && !result.isError) {
-    await writeFile(`${process.env.PICTURES}/look-${args.from ?? 'all'}.png`, Buffer.from(result.content[0].data, 'base64'));
+  if (process.env.PICTURES && /look|take/.test(name) && !result.isError) {
+    await writeFile(`${process.env.PICTURES}/${name}-${args.from ?? args.setting ?? 'all'}.png`, Buffer.from(result.content[0].data, 'base64'));
   }
   return { ...result, text: result.content.map(c => c.text ?? '').join('') };
 }
 
 before(async () => {
   folder = await mkdtemp(join(tmpdir(), 'muru3d-'));
+  // A container has no sandbox for a browser.
+  const hidden = join(folder, 'browser.sh');
+  await writeFile(hidden, `#!/bin/sh\nexec "${chromium()}" --no-sandbox "$@"\n`, { mode: 0o755 });
   program = spawn(process.execPath, [fileURLToPath(new URL('../target/package/package/local/muru3d.mjs', import.meta.url)), folder],
-    { env: { ...process.env, PORT: '0' }, stdio: ['pipe', 'pipe', 'pipe'] });
+    { env: { ...process.env, PORT: '0', MURU3D_BROWSER: hidden }, stdio: ['pipe', 'pipe', 'pipe'] });
   createInterface({ input: program.stdout }).on('line', line => {
     const message = JSON.parse(line);
     waiting.get(message.id)(message);
@@ -53,7 +56,7 @@ test('it says what it can do', async () => {
   const { result } = await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
   assert.equal(result.serverInfo.name, 'muru3d');
   const { tools } = (await ask('tools/list')).result;
-  assert.deepEqual(tools.map(t => t.name), ['guide', 'models', 'read_model', 'write_model', 'look', 'surface', 'export_model']);
+  assert.deepEqual(tools.map(t => t.name), ['guide', 'models', 'read_model', 'write_model', 'look', 'take_picture', 'surface', 'export_model']);
   assert.match((await use('guide')).text, /solid\.rounded_box\(p, size, radius\)|solid\.rounded_box\(p, /);
   assert.equal((await ask('nothing')).error.code, -32601);
 });
@@ -76,6 +79,41 @@ test('Claude writes a model, looks at it, and measures it', async () => {
   assert.ok((await use('write_model', { file: '../up.muru', code: '' })).isError);
   await use('export_model', { files: ['bracket.muru'], detail: 'draft' });
   assert.deepEqual(await readdir(join(folder, 'export')), ['bracket.3mf']);
+});
+
+/** The size of a PNG. */
+const sizeOf = async path => {
+  const bytes = await readFile(path);
+  return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+};
+const small = { file: 'bracket.muru', width: 320, height: 240 };
+
+test('Claude takes a picture without a page', async () => {
+  const taken = await use('take_picture', { ...small, setting: 'wood', material: 'gloss', colour: '#2a6fb0', layer: 0.2 });
+  assert.ok(!taken.isError, taken.text);
+  assert.equal(taken.content[0].mimeType, 'image/jpeg');
+  assert.deepEqual(await sizeOf(taken.text.match(/Saved (.*\.png)/)[1]), [320, 240]);
+  assert.match((await use('take_picture', { ...small, setting: 'moon' })).text, /setting can be: studio, wood/);
+  assert.match((await use('take_picture', { ...small, photo_file: '../secret.png' })).text, /name of a JPEG/);
+  assert.match((await use('take_picture', { ...small, photo_file: 'none.png' })).text, /There is no none\.png/);
+});
+
+test('Claude takes a picture in a photo with the open page', async () => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 760 } });
+  const problems = [];
+  page.on('pageerror', e => problems.push(e.message));
+  const taking = page.waitForRequest(/\/pictures\/[\w-]+\/photo$/);
+  await page.goto(address);
+  await settled(page);
+  // The photo is a picture that was taken before.
+  const [before] = await readdir(join(folder, 'pictures'));
+  await writeFile(join(folder, 'table.png'), await readFile(join(folder, 'pictures', before)));
+  const [taken] = await Promise.all([use('take_picture', { ...small, photo_file: 'table.png', zoom: 0.5, shift: [0.25, -0.1] }), taking]);
+  assert.match(taken.text, /The horizon is/);
+  await writeFile(join(folder, 'broken.png'), 'nothing');
+  assert.match((await use('take_picture', { ...small, photo_file: 'broken.png' })).text, /couldn't take the picture/);
+  assert.deepEqual(problems, []);
+  await page.close();
 });
 
 test('the page, the folder and Claude see the same files', async () => {

@@ -41,12 +41,13 @@ async function write(files) {
   for (const name of Object.keys(before)) if (!(name in files)) ok(await fetch(place(name), { method: 'DELETE' }));
 }
 
-/** Calls back when another program changed files, or wants a file to be shown. */
-export function watchFolder(changed, show) {
+/** Calls back when another program changed files, or wants a file to be shown or a picture to be taken. */
+export function watchFolder(changed, show, shoot) {
   const events = new EventSource(place('events'));
   events.onmessage = ({ data }) => {
     const message = JSON.parse(data);
     if (message.changed) changed();
     if (message.show) show(message.show);
+    if (message.picture) shoot(message.picture);
   };
 }

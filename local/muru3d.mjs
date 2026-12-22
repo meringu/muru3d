@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Opens a folder of models in Muru3D on this computer, and gives Claude, or another program that speaks the Model Context
 // Protocol, tools to look at them. The files in the folder are the models: whoever changes one, everyone sees it.
+import { randomUUID } from 'node:crypto';
 import { watch } from 'node:fs';
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -8,9 +9,11 @@ import { basename, extname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { load } from '../engine.js';
 import { pack3mf } from '../project.js';
+import { lookOf, materials, settings, starting } from '../photo.js';
+import { openHidden } from './hidden.mjs';
 import { picture, views } from './picture.mjs';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const site = new URL('../', import.meta.url);
 const NAME = /^[a-z][a-z0-9_]*\.(muru|stl)$/;
 const folder = resolve(process.argv[2] ?? '.');
@@ -70,6 +73,60 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 const escape = s => s.replace(/[&<"]/g, c => ({ '&': '&amp;', '<': '&lt;', '"': '&quot;' })[c]);
 let address = '';
 
+async function bodyOf(request) {
+  const parts = [];
+  let size = 0;
+  for await (const part of request) {
+    size += part.length;
+    if (size > 1e8) return null;
+    parts.push(part);
+  }
+  return Buffer.concat(parts);
+}
+
+let shot = null; // the picture that a browser is taking for Claude
+/** Has a browser take a picture: the open page, or else a hidden one. Gives the PNG, a small JPEG, and how far it got. */
+async function shoot(job, photo) {
+  const id = randomUUID();
+  let hidden = null, slow = 0;
+  try {
+    return await new Promise((yes, no) => {
+      shot = { id, job: JSON.stringify(job), photo, yes, no };
+      const hide = async () => {
+        if (shot.taken) return;
+        hidden = await openHidden(`${address}pictures/${id}/page`, () => no(new Wrong(`The hidden browser closed too early. Ask the person to open ${address} and try again.`)));
+        if (!hidden) no(new Wrong(`A picture needs a browser. Ask the person to open ${address} and try again.`));
+      };
+      const page = [...pages.values()].at(-1);
+      if (page) page.write(`data: ${JSON.stringify({ picture: id })}\n\n`);
+      setTimeout(() => hide().catch(no), page ? 5000 : 0);
+      slow = setTimeout(() => no(new Wrong('The browser took too long over the picture. Try a smaller size.')), 120_000);
+    });
+  } finally {
+    clearTimeout(slow);
+    shot = null;
+    await hidden?.();
+  }
+}
+async function answerPicture(request, response, [, id, part], query) {
+  if (id !== shot?.id) return response.writeHead(404).end();
+  const now = shot;
+  const reply = (type, body) => response.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' }).end(body);
+  if (request.method === 'PUT') {
+    const body = await bodyOf(request);
+    if (!body) return response.writeHead(413).end();
+    if (query.has('small')) now.small = body;
+    if (query.has('error')) now.no(new Wrong(`The browser couldn't take the picture. ${body}`));
+    if (query.has('done')) now.yes({ whole: body, small: now.small, done: Number(query.get('done')) });
+    return response.writeHead(204).end();
+  }
+  if (part === '/page') return reply('text/html', `<!doctype html><title>Muru3D</title><script type="module">import { shoot } from '/shoot.js'; shoot('${id}');</script>`);
+  if (part === '/photo') return now.photo ? reply('application/octet-stream', now.photo) : response.writeHead(404).end();
+  if (now.taken) return response.writeHead(409).end();
+  now.taken = true;
+  return reply('application/json', now.job);
+}
+
 async function answer(request, response) {
   // Other web sites can't use this: not under another name for this computer, and not from their own pages.
   const { host, origin } = request.headers;
@@ -77,6 +134,8 @@ async function answer(request, response) {
   if (!mine.includes(host) || (origin && !mine.includes(origin.replace('http://', '')))) return response.writeHead(403).end();
   const url = new URL(request.url, `http://${host}`);
   const from = url.searchParams.get('page');
+  const wanted = url.pathname.match(/^\/pictures\/([\w-]+)(\/page|\/photo)?$/);
+  if (wanted) return answerPicture(request, response, wanted, url.searchParams);
   if (url.pathname === '/folder/') {
     return response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(Object.keys(files)));
   }
@@ -89,14 +148,9 @@ async function answer(request, response) {
     const name = url.pathname.slice(8);
     if (!NAME.test(name)) return response.writeHead(400).end();
     if (request.method === 'PUT') {
-      const parts = [];
-      let size = 0;
-      for await (const part of request) {
-        size += part.length;
-        if (size > 1e8) return response.writeHead(413).end();
-        parts.push(part);
-      }
-      await store(name, Buffer.concat(parts), from);
+      const body = await bodyOf(request);
+      if (!body) return response.writeHead(413).end();
+      await store(name, body, from);
       return response.writeHead(204).end();
     }
     if (request.method === 'DELETE') {
@@ -210,6 +264,7 @@ shape(x, y, z) =
 - Print flat sides down. solid.plate has square lower edges, so it needs no support; solid.rounded_box rounds them.
 - Every shape takes the point first. Move or turn the point, not the shape: solid.sphere(solid.move(p, (10, 0, 0)), 5) is a sphere at (10, 0, 0).
 - Every number in the code can be pulled in the page, so write sizes as plain numbers, and give a name to a number that is used more than once.
+- solid.blend rounds outwards on every side, so it can also bulge out under a flat base. Cut that off, or blend shapes that start higher.
 - Let shapes that join go into each other a little; shapes that only touch can come out as separate pieces.
 - A line that ends in "# locked" has numbers that the person wants to keep. Don't change them unless asked.
 - Repeat with a list: import std/list, then list.fold([(10, 5), (-10, 5)], plate, (all, (a, b)) =>
@@ -274,6 +329,65 @@ const tools = {
       tell({ show: name });
       return [{ type: 'image', data: image.toString('base64'), mimeType: 'image/png' },
         text(`${from ? `Seen from: ${from}.` : 'Top left: corner. Top right: front. Bottom left: right side. Bottom right: top.'}\n${facts(name, made, mesh)}`)];
+    },
+  },
+  take_picture: {
+    about: 'A realistic picture of a model, with real light, shadows and materials, as for a shop or a web page. It can stand in a photo. Takes up to a minute. To check your work, use look: it is quicker, and shows overhangs. The picture is also saved in the folder `pictures`.',
+    input: {
+      file,
+      setting: { type: 'string', enum: settings, description: 'studio unless given. photo needs photo_file.' },
+      photo_file: { type: 'string', description: 'A JPEG, PNG or WebP file in the folder. The model stands in it. Choose tilt and lens so that the horizon, where the lines of the table or floor would meet, is as high as in the photo; the answer says where it is. A phone has a lens of about 10. Then place the model with zoom and shift.' },
+      material: { type: 'string', enum: materials, description: 'satin unless given: plastic is matte, satin or gloss, and clear is resin.' },
+      colour: { type: 'string', description: 'Of the model, such as #d9601c' },
+      backdrop: { type: 'string', description: 'The colour of the studio, such as #e9e6df' },
+      layer: { type: 'number', description: 'Shows print layers of this height in mm, such as 0.2. Smooth without it.' },
+      turn: { type: 'number', description: 'Where the camera is, in degrees around the model: 0 is the front, 90 the right side. 30 unless given.' },
+      tilt: { type: 'number', description: 'How high the camera is, in degrees: 1 is level, 85 is from the top. 24 unless given.' },
+      zoom: { type: 'number', description: '1 fits the whole model. 2 is twice as large, 0.5 half.' },
+      shift: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: 'Moves the model in the picture, right and up: [0.25, -0.1] is a quarter of the width to the right and a tenth of the height down.' },
+      light: { type: 'number', description: 'Where the main light is, in degrees around from the camera: -50 (unless given) and 50 are on either side, 180 is behind.' },
+      lens: { type: 'number', description: '0 is wide, 100 is long. 60 unless given.' },
+      blur: { type: 'number', description: 'Blur in front of and behind the model, 0 to 100. 10 unless given.' },
+      width: { type: 'integer', description: 'In pixels, 200 to 3840. 1200 unless given.' },
+      height: { type: 'integer', description: 'In pixels, 200 to 3840. 900 unless given.' },
+    },
+    async run(args) {
+      const name = pickFile(args.file);
+      const { setting = args.photo_file ? 'photo' : 'studio', material = 'satin', shift = [0, 0] } = args;
+      const one = (key, usual, least, most) => {
+        const n = args[key] ?? usual;
+        if (!Number.isFinite(n) || n < least || n > most) throw new Wrong(`${key} is a number from ${least} to ${most}.`);
+        return n;
+      };
+      if (!settings.includes(setting)) throw new Wrong(`setting can be: ${settings.join(', ')}.`);
+      if (!materials.includes(material)) throw new Wrong(`material can be: ${materials.join(', ')}.`);
+      for (const key of ['colour', 'backdrop']) if (args[key] !== undefined && !/^#[0-9a-f]{6}$/i.test(args[key])) throw new Wrong(`${key} is written like #d9601c.`);
+      if (!Array.isArray(shift) || shift.length !== 2 || !shift.every(Number.isFinite)) throw new Wrong('shift is two numbers.');
+      let photo = null;
+      if (setting === 'photo') {
+        if (!/^[^/\\]+\.(jpe?g|png|webp)$/i.test(args.photo_file ?? '')) throw new Wrong('photo_file is the name of a JPEG, PNG or WebP file in the folder.');
+        photo = await readFile(join(folder, args.photo_file)).catch(() => { throw new Wrong(`There is no ${args.photo_file} in ${folder}.`); });
+      }
+      const form = { setting, material, layer: one('layer', 0, 0, 2), light: one('light', -50, -360, 360), lens: one('lens', 60, 0, 100), blur: one('blur', 10, 0, 100),
+        size: `${Math.round(one('width', 1200, 200, 3840))}x${Math.round(one('height', 900, 200, 3840))}`,
+        ...(args.colour && { colour: args.colour }), ...(args.backdrop && { backdrop: args.backdrop }) };
+      const view = { turn: (one('turn', 30, -360, 360) - 90) * Math.PI / 180, tilt: one('tilt', 24, 1, 85) * Math.PI / 180, zoom: one('zoom', 1, 0.05, 20), shift };
+      const { glsl, knobs, meshes } = compile(name);
+      const { low, high } = build(name);
+      const grids = Object.fromEntries(meshes.map(([index, mesh]) => {
+        const grid = engine.grid(index, 112);
+        return [mesh, { ...grid, distances: Buffer.from(grid.distances.buffer).toString('base64') }];
+      }));
+      tell({ show: name });
+      const { whole, small, done } = await shoot({ model: { glsl, knobs, meshes, grids }, values: knobs.map(k => k.value), low, high, form, ...view }, photo);
+      const cleaner = form.size.split('x').map(n => Math.max(200, Math.round(n * Math.sqrt(done / 60) / 20) * 20)).join(' × ');
+      const above = Math.tan(view.tilt) / lookOf({ ...starting, ...form }).lens;
+      const horizon = above > 1 ? 'The horizon is above the picture.' : `The horizon is ${Math.round((1 - above) * 50)}% down from the top of the picture.`;
+      await mkdir(join(folder, 'pictures'), { recursive: true });
+      const path = join(folder, 'pictures', `${name.replace('.muru', '')}_${new Date().toISOString().slice(0, 19).replace(/\D/g, '')}.png`);
+      await writeFile(path, whole);
+      return [{ type: 'image', data: small.toString('base64'), mimeType: 'image/jpeg' },
+        text(`Saved ${path}, ${form.size.replace('x', ' × ')} pixels.${done < 50 ? ` It is still grainy, because this computer is slow at it. ${cleaner} would come out clean.` : ''}${photo ? ` ${horizon}` : ''}`)];
     },
   },
   surface: {

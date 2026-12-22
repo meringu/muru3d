@@ -1,4 +1,5 @@
 // Serves dist/ for the browser tests, and opens a browser that draws without a graphics card.
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -27,6 +28,9 @@ export const engine = process.env.BROWSER ?? 'chromium';
 export const launch = () => playwright[engine].launch(engine === 'chromium'
   ? { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }
   : engine === 'firefox' ? { firefoxUserPrefs: { 'webgl.force-enabled': true } } : {});
+
+/** Where Chromium is, for a program that opens it itself. */
+export const chromium = () => [playwright.chromium.executablePath(), '/usr/bin/chromium', '/usr/bin/google-chrome'].find(existsSync);
 
 /** Waits until the model is measured, drawn and smooth. */
 export async function settled(page) {

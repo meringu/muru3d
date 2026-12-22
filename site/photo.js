@@ -4,6 +4,23 @@ import { Renderer, VERTEX, camera, outside } from './render.js';
 export const settings = ['studio', 'wood', 'marble', 'concrete', 'photo'];
 export const materials = ['matte', 'satin', 'gloss', 'metal', 'clear'];
 
+/** The choices of a new picture, as the form has them. */
+export const starting = { setting: 'studio', backdrop: '#e9e6df', material: 'satin', colour: '#d9601c', layer: '0', light: '-50', lens: '60', blur: '10', size: '1600x1200' };
+/** What the choices mean. */
+export function lookOf(form) {
+  const [width, height] = form.size.split('x').map(Number);
+  return { width, height, setting: form.setting, material: form.material, colour: form.colour, backdrop: form.backdrop, layer: Number(form.layer),
+    light: form.light * Math.PI / 180, lens: 0.55 * (0.12 / 0.55) ** (form.lens / 100), blur: (form.blur / 100) ** 2 };
+}
+
+// Browsers slow the timers of a page that can't be seen, but not its messages.
+const { port1, port2 } = new MessageChannel();
+const moment = () => new Promise(done => {
+  if (!document.hidden) return setTimeout(done);
+  port1.onmessage = done;
+  port2.postMessage(0);
+});
+
 const trace = (glsl, count, meshes) => `#version 300 es
 precision highp float;
 precision highp int;
@@ -344,6 +361,15 @@ export class Photo extends Renderer {
     this.photoSize = [image.width, image.height];
   }
 
+  /** Uses a picture file as the photo. Throws if the browser can't open it. */
+  async openPhoto(file) {
+    const whole = await createImageBitmap(file);
+    const scale = Math.min(1, 4096 / Math.max(whole.width, whole.height));
+    const sheet = new OffscreenCanvas(Math.round(whole.width * scale), Math.round(whole.height * scale));
+    sheet.getContext('2d').drawImage(whole, 0, 0, sheet.width, sheet.height);
+    this.setPhoto(sheet);
+  }
+
   /** Two layers of this size: the average so far, and the next one. */
   resize(width, height) {
     const { gl } = this;
@@ -424,7 +450,7 @@ export class Photo extends Renderer {
         gl.disable(gl.SCISSOR_TEST);
         // The first look at the fence also sends the work off.
         const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-        do await new Promise(done => setTimeout(done)); while (gl.clientWaitSync(fence, gl.SYNC_FLUSH_COMMANDS_BIT, 0) === gl.TIMEOUT_EXPIRED && !gl.isContextLost());
+        do await moment(); while (gl.clientWaitSync(fence, gl.SYNC_FLUSH_COMMANDS_BIT, 0) === gl.TIMEOUT_EXPIRED && !gl.isContextLost());
         gl.deleteSync(fence);
         if (job !== this.job || gl.isContextLost()) return;
         const took = performance.now() - start;
