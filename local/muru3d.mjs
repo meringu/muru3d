@@ -203,6 +203,8 @@ shape(x, y, z) =
   solid.blend(plate, post, 6)
     |> solid.cut(solid.cylinder(p, 5, 80))
 
+- Shapes are centred on the point they are given, in height too: a box 6 high goes from z = -3 to z = 3. Only screw_hole and insert_hole go down from it.
+- Print flat sides down. solid.plate has square lower edges, so it needs no support; solid.rounded_box rounds them.
 - Every shape takes the point first. Move or turn the point, not the shape: solid.sphere(solid.move(p, (10, 0, 0)), 5) is a sphere at (10, 0, 0).
 - Every number in the code can be pulled in the page, so write sizes as plain numbers, and give a name to a number that is used more than once.
 - Let shapes that join go into each other a little; shapes that only touch can come out as separate pieces.
@@ -232,7 +234,7 @@ const tools = {
     run: args => [text(files[pickFile(args.file)])],
   },
   write_model: {
-    about: 'Writes the whole code of a model, checks it, and shows it in the page at once. If you can edit files in the folder yourself, do that instead for small changes.',
+    about: 'Writes the whole code of a model, checks it, and shows it in the page at once. For a small change you can also edit the file in the folder; look checks it afterwards.',
     input: { file: { type: 'string', description: 'A name such as bracket.muru: small letters, digits and _.' }, code: { type: 'string' } },
     required: ['file', 'code'],
     async run({ file: name, code }) {

@@ -452,7 +452,8 @@ impl Triangles {
     }
 }
 
-/// Stands parts on z = 0 in rows, with a gap between them. One part stays where it is, apart from its height.
+/// Stands parts on z = 0 in rows, with a gap between them, where a print bed is: a 3MF file says where things go. The
+/// middle is at (90, 90), which is on the bed of small printers too, or further if the parts need more room.
 pub fn lay_out(parts: &mut [Triangles]) {
     let sizes: Vec<(Vec3, Vec3)> = parts.iter().map(|p| p.size()).collect();
     let gap = 5.0;
@@ -460,16 +461,19 @@ pub fn lay_out(parts: &mut [Triangles]) {
     let area: f64 = sizes.iter().map(|s| wide(s).iter().product::<f64>()).sum();
     let widest = sizes.iter().map(|s| wide(s)[0]).fold(area.sqrt() * 1.2, f64::max);
     let (mut x, mut y, mut deep) = (0.0, 0.0, 0.0f64);
-    let alone = parts.len() == 1;
+    let (mut right, mut back) = (0.0, 0.0);
     for (part, size) in parts.iter_mut().zip(&sizes) {
         let ([w, d], low) = (wide(size), size.0);
         if x > 0.0 && x + w > widest + 1e-9 {
             (x, y, deep) = (0.0, y + deep, 0.0);
         }
-        part.shift(if alone { [0.0, 0.0, -low[2]] } else { [x - low[0], y - low[1], -low[2]] });
+        part.shift([x - low[0], y - low[1], -low[2]]);
         x += w;
         deep = deep.max(d);
+        (right, back) = (f64::max(right, x - gap), f64::max(back, y + d - gap));
     }
+    let middle = |size: f64| (90.0 - size / 2.0).max(2.0);
+    parts.iter_mut().for_each(|part| part.shift([middle(right), middle(back), 0.0]));
 }
 
 /// The model part of a 3MF file, with one object for each part.

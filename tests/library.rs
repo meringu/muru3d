@@ -9,6 +9,8 @@ const SOLIDS: &[&str] = &[
     "solid.box(p, (12, 8, 5))",
     "solid.rounded_box(p, (12, 8, 5), 2)",
     "solid.cylinder(p, 6, 9)",
+    "solid.plate(p, (14, 10, 6), 3)",
+    "solid.extrude(solid.rectangle((x, y), (9, 5)), z, 6)\n    |> solid.join(text.letters(solid.stand(p), \"L\", 8, 1.5, 9))",
     "solid.cone(p, 8, 3, 10)",
     "solid.cone(p, 0, 7, 6)",
     "solid.capsule(p, 3, 14)",
@@ -115,6 +117,10 @@ fn outlines_and_letters_are_where_they_should_be() {
     near(at(corner, [10.0, 10.0, 0.0]), 5.0);
     near(at(corner, [-3.0, 10.0, 0.0]), 3.0);
     near(at(corner, [2.0, 10.0, 9.0]), 4.0);
+    // Standing up, an L is read from the front.
+    let standing = "text.letters(solid.stand(p), \"L\", 13, 1, 2)";
+    near(at(standing, [-4.0, 0.0, 0.0]), -0.5);
+    assert!(at(standing, [0.0, 0.0, -6.0]) < 0.0 && at(standing, [0.0, 0.0, 6.0]) > 0.0);
     // An L: its upright stroke is on the left and its foot at the bottom.
     let l = "text.letters(p, \"L\", 13, 1, 2)";
     near(at(l, [-4.0, 0.0, 0.0]), -0.5);

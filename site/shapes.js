@@ -21,6 +21,8 @@ const upwards = lines => lines.map(line => line.map(([x, y, z]) => [x, z, y]));
 export const shapes = {
   box: { name: 'Box', lift: 0.4, code: (at, s, n) => `box(${at}, (${n(s)}, ${n(s)}, ${n(s)}))`,
     lines: s => joined(oblong(s, s, -s / 2), oblong(s, s, s / 2), 1) },
+  plate: { name: 'Plate', lift: 0.2, code: (at, s, n) => `plate(${at}, (${n(s)}, ${n(s)}, ${n(s * 0.4)}), ${n(s / 10)})`,
+    lines: s => joined(oblong(s, s, -s / 5), oblong(s, s, s / 5), 1) },
   cylinder: { name: 'Cylinder', lift: 0.4, code: (at, s, n) => `cylinder(${at}, ${n(s / 2)}, ${n(s)})`, lines: s => upright(s / 2, s / 2, s) },
   sphere: { name: 'Sphere', lift: 0, any: true, code: (at, s, n) => `sphere(${at}, ${n(s / 2)})`,
     lines: s => [ring(s / 2, 0), ...upwards([ring(s / 2, 0)]), ring(s / 2, 0).map(([x, y]) => [0, x, y])] },

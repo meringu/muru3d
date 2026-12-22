@@ -1,6 +1,6 @@
 //! Meshes of real models: closed, the right size, and sharp.
 
-use muru3d::mesh::{Triangles, bounds, triangles};
+use muru3d::mesh::{Triangles, bounds, lay_out, triangles};
 use muru3d::stl::Mesh;
 use muru3d::{Meshes, length, simplify, sub};
 use murulang::shape::{self, Shape};
@@ -202,4 +202,27 @@ fn a_box_needs_few_triangles() {
 fn a_hollow_is_not_a_piece() {
     assert_eq!(make("solid.hollow(solid.sphere(p, 10), 1)", 0.5).pieces(), 1);
     assert_eq!(make("solid.join(solid.sphere(p, 4), solid.sphere(solid.move(p, (20, 0, 0)), 4))", 0.5).pieces(), 2);
+}
+
+#[test]
+fn exported_parts_stand_on_the_bed_and_apart() {
+    let sizes = |n: usize| {
+        let mut parts: Vec<_> =
+            (0..n).map(|_| make("solid.box(solid.move(p, (50, -30, 4)), (40, 20, 10))", 2.0)).collect();
+        lay_out(&mut parts);
+        parts.iter().map(|p| p.size()).collect::<Vec<_>>()
+    };
+    let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-3, "{a}, not {b}");
+    let (low, high) = sizes(1)[0];
+    for (a, b) in [(low[0], 70.0), (high[0], 110.0), (low[1], 80.0), (high[1], 100.0), (low[2], 0.0)] {
+        near(a, b);
+    }
+    let many = sizes(9);
+    for (i, a) in many.iter().enumerate() {
+        assert!(a.0.iter().all(|c| *c > -1e-9), "{a:?} is on the bed");
+        for b in &many[..i] {
+            let apart = (0..2).any(|k| a.0[k] > b.1[k] + 4.9 || b.0[k] > a.1[k] + 4.9);
+            assert!(apart, "{a:?} and {b:?}");
+        }
+    }
 }

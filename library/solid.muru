@@ -23,10 +23,17 @@ corner(a, b, c) =
   (i, j, k) = (max(a, 0), max(b, 0), max(c, 0))
   sqrt(i * i + j * j + k * k) + min(max(a, max(b, c)), 0)
 
-# A box whose edges are rounded, without making it larger.
+# A box whose edges are all rounded, the lower ones too, without making it larger. To print flat, `plate` is better.
 export rounded_box : (Vec, Vec, f64) -> f64
 rounded_box(p, (width, depth, height), radius) =
   box(p, (width - 2 * radius, depth - 2 * radius, height - 2 * radius)) - radius
+
+# A box with rounded corners, seen from above. Its top and bottom are flat with square edges, so it prints without support.
+export plate : (Vec, Vec, f64) -> f64
+plate((x, y, z), (width, depth, height), radius) =
+  (a, b) = (abs(x) - width / 2 + radius, abs(y) - depth / 2 + radius)
+  (i, j) = (max(a, 0), max(b, 0))
+  between(sqrt(i * i + j * j) + min(max(a, b), 0) - radius, abs(z) - height / 2)
 
 # Stands upright.
 export cylinder : (Vec, f64, f64) -> f64
@@ -100,7 +107,8 @@ thread((x, y, z), radius, pitch, height) =
   side = if out < radius / 2 then out - radius + depth else (out - radius + depth * phase) * 0.55
   max(side, abs(z) - height / 2)
 
-# Cuts a hole for a countersunk screw: its head is level with the point, and its shaft goes down from there.
+# Cuts a hole for a countersunk screw: its head is level with the point, and its shaft goes down from there. The radii are
+# those of the hole, so add some room: 1.7 and 3.2 for M3, 2.2 and 4.3 for M4.
 export screw_hole : (Vec, f64, f64, f64) -> f64
 screw_hole((x, y, z), radius, head_radius, length) =
   out = sqrt(x * x + y * y)
@@ -110,6 +118,7 @@ screw_hole((x, y, z), radius, head_radius, length) =
   min(shaft, max(head, z - 50))
 
 # Cuts a hole for a threaded insert that is pressed in with heat, down from the point. The rim is a bit wider.
+# The radius is that of the hole: often 2.1 for M3.
 export insert_hole : (Vec, f64, f64) -> f64
 insert_hole((x, y, z), radius, depth) =
   out = sqrt(x * x + y * y)
@@ -161,6 +170,11 @@ spin((x, y, z)) = (sqrt(x * x + y * y), z)
 # Use it on the point: `sphere(move(p, (10, 0, 0)), 5)` is a sphere at (10, 0, 0).
 export move : (Vec, Vec) -> Vec
 move((x, y, z), (right, back, up)) = (x - right, y - back, z - up)
+
+# Stands something that lies flat up, to be seen from the front: its x still goes right, and its y goes up. For outlines
+# with a height, and for letters on a front wall.
+export stand : Vec -> Vec
+stand((x, y, z)) = (x, z, -y)
 
 # Lays something upright along x.
 export along_x : Vec -> Vec
@@ -233,7 +247,7 @@ cut(a, b) = max(a, -b)
 export overlap : (f64, f64) -> f64
 overlap(a, b) = max(a, b)
 
-# Joins two shapes with a smooth curve between them.
+# Joins two shapes with a smooth curve between them. Where their surfaces lie together it adds up to a quarter of the size.
 export blend : (f64, f64, f64) -> f64
 blend(a, b, size) =
   near = max(size - abs(a - b), 0)
@@ -247,7 +261,7 @@ blend_cut(a, b, size) = -blend(-a, b, size)
 export chamfer : (f64, f64, f64) -> f64
 chamfer(a, b, size) = min(min(a, b), (a + b - size) / 2)
 
-# Cuts the second shape out of the first, and cuts off the edge where they meet.
+# Cuts the second shape out of the first, and cuts off every edge where they meet.
 export chamfer_cut : (f64, f64, f64) -> f64
 chamfer_cut(a, b, size) = -chamfer(-a, b, size)
 
