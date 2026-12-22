@@ -244,8 +244,8 @@ test('measuring, cutting open, checking and laying flat', async () => {
   const page = await visit();
   const [x, y] = await middle(page);
   await page.click('#sizes');
+  await page.waitForFunction(() => /70.*32.*30/.test(document.getElementById('lines').textContent));
   await picture(page, 'sizes');
-  assert.match(await page.locator('#lines').textContent(), /70.*32.*30/);
   await page.click('[data-tool=measure]');
   await page.mouse.click(x - 100, y + 45);
   assert.match(await page.textContent('#hint-text'), /mm thick here/);
