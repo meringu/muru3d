@@ -13,10 +13,16 @@ import { lookOf, materials, settings, starting } from '../photo.js';
 import { openHidden } from './hidden.mjs';
 import { picture, views } from './picture.mjs';
 
-const VERSION = '0.2.0';
 const site = new URL('../', import.meta.url);
-const NAME = /^[a-z][a-z0-9_]*\.(muru|stl)$/;
 const folder = resolve(process.argv[2] ?? '.');
+const { version: VERSION, homepage } = JSON.parse(await readFile(new URL('package.json', site)));
+let update = '';
+fetch(new URL('version.json', process.env.MURU3D_SITE ?? homepage)).then(r => r.json()).then(({ version }) => {
+  if (version === VERSION) return;
+  update = `\nMuru3D ${version} is out, and this is ${VERSION}. To update, the person runs:\nclaude mcp remove muru3d\nclaude mcp add muru3d -- npx -y ${homepage}muru3d-${version}.tgz ${folder}`;
+  console.error(update);
+}).catch(() => { /* offline */ });
+const NAME = /^[a-z][a-z0-9_]*\.(muru|stl)$/;
 await mkdir(folder, { recursive: true });
 const engine = await load(await readFile(new URL('muru3d.wasm', site)));
 
@@ -284,7 +290,7 @@ const tools = {
   models: {
     about: 'The files in the folder, and the address of the page where the person can see and pull them.',
     input: {},
-    run: () => [text(`Folder: ${folder}\nPage: ${address} (${pages.size ? 'open now' : 'not open; tell the person the address'})\nFiles: ${Object.keys(files).join(', ') || 'none yet'}`)],
+    run: () => [text(`Folder: ${folder}\nPage: ${address} (${pages.size ? 'open now' : 'not open; tell the person the address'})\nFiles: ${Object.keys(files).join(', ') || 'none yet'}${update}`)],
   },
   read_model: {
     about: 'The code of a model.',

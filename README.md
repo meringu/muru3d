@@ -38,14 +38,14 @@ Everything runs in the browser. Models are kept there and aren't sent anywhere.
 ## With Claude
 
 ```sh
-claude mcp add muru3d -- npx -y https://muru3d.henare.dev/muru3d.tgz ~/models
+claude mcp add muru3d -- npx -y https://muru3d.henare.dev/muru3d-0.2.0.tgz ~/models
 ```
 
 This runs a small program on your computer (`local/`, for Node.js 22 or later) that opens a folder of models. Claude gets
 tools to write a model, look at it, measure it, take a realistic picture of it and export it. You see the same files in
 the page: what Claude writes appears there, and what you pull changes the file. Pictures are taken by the open page, or by
 a hidden Chrome or Edge if no page is open. The program also works alone:
-`npx https://muru3d.henare.dev/muru3d.tgz ~/models`.
+`npx https://muru3d.henare.dev/muru3d-0.2.0.tgz ~/models`.
 
 ## How it works
 

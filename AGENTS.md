@@ -6,7 +6,8 @@ Read `README.md` first: what it is, how it works, and the commands.
   tests.
 - `src/web.rs` is the whole interface between Rust and the page. `site/engine.js` is the only file that calls it.
 - `local/` is the program that opens a folder and talks to Claude (Model Context Protocol, without packages). `build.sh`
-  packs it with the site in `dist/muru3d.tgz`. The page talks to it through `site/folder.js`.
+  packs it with the site in `dist/muru3d-<version>.tgz`. A change that its users should get needs a new version in
+  `local/package.json`, and the same one in the commands in `README.md` and `site/index.html`. The page talks to it through `site/folder.js`.
 - The compiler is pinned by commit in `Cargo.toml`. The operations list (`tape.rs`) is in
   [murulang](https://github.com/meringu/murulang). The libraries that models import, `solid` and `text`, are in `library/`.
 - A new example needs a line in `site/examples.js` and a picture from `tools/pictures.mjs`. The tests open every example.

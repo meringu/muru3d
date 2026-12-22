@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { request } from 'node:http';
+import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium, launch, settled } from './serve.mjs';
 
 const BRACKET = await readFile(new URL('../examples/bracket.muru', import.meta.url), 'utf8');
-let folder, program, address, browser;
+let folder, program, address, browser, news;
 const waiting = new Map();
 let count = 0;
 function ask(method, params) {
@@ -29,11 +29,15 @@ async function use(name, args = {}) {
 
 before(async () => {
   folder = await mkdtemp(join(tmpdir(), 'muru3d-'));
+  // A web site that has a newer version
+  news = createServer((q, response) => response.end('{"version":"99.0.0"}'));
+  await new Promise(done => news.listen(0, '127.0.0.1', done));
+  news.url = `http://127.0.0.1:${news.address().port}/`;
   // A container has no sandbox for a browser.
   const hidden = join(folder, 'browser.sh');
   await writeFile(hidden, `#!/bin/sh\nexec "${chromium()}" --no-sandbox "$@"\n`, { mode: 0o755 });
   program = spawn(process.execPath, [fileURLToPath(new URL('../target/package/package/local/muru3d.mjs', import.meta.url)), folder],
-    { env: { ...process.env, PORT: '0', MURU3D_BROWSER: hidden }, stdio: ['pipe', 'pipe', 'pipe'] });
+    { env: { ...process.env, PORT: '0', MURU3D_BROWSER: hidden, MURU3D_SITE: news.url }, stdio: ['pipe', 'pipe', 'pipe'] });
   createInterface({ input: program.stdout }).on('line', line => {
     const message = JSON.parse(line);
     waiting.get(message.id)(message);
@@ -50,6 +54,7 @@ after(async () => {
   program.stdin.end();
   assert.equal(await ended, 0);
   await rm(folder, { recursive: true });
+  news.close();
 });
 
 test('it says what it can do', async () => {
@@ -59,6 +64,15 @@ test('it says what it can do', async () => {
   assert.deepEqual(tools.map(t => t.name), ['guide', 'models', 'read_model', 'write_model', 'look', 'take_picture', 'surface', 'export_model']);
   assert.match((await use('guide')).text, /solid\.rounded_box\(p, size, radius\)|solid\.rounded_box\(p, /);
   assert.equal((await ask('nothing')).error.code, -32601);
+});
+
+test('it says when there is a newer version', async () => {
+  assert.match((await use('models')).text, /Muru3D 99\.0\.0 is out[^]*muru3d-99\.0\.0\.tgz/);
+  const { version } = JSON.parse(await readFile(new URL('../local/package.json', import.meta.url)));
+  for (const page of ['../README.md', '../site/index.html']) {
+    const named = (await readFile(new URL(page, import.meta.url), 'utf8')).match(/muru3d-[\d.]+\.tgz/g);
+    assert.deepEqual([...new Set(named)], [`muru3d-${version}.tgz`]);
+  }
 });
 
 test('Claude writes a model, looks at it, and measures it', async () => {
