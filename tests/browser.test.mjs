@@ -373,6 +373,49 @@ test('help lists the library', async () => {
   await done(page);
 });
 
+test('pictures are taken, in a photo too, and downloaded', async () => {
+  const page = await visit();
+  await page.click('#photo-button');
+  await page.selectOption('#photo [name=size]', '800x600');
+  const passes = () => page.waitForFunction(() => /^[1-9]\d*% done/.test(document.getElementById('photo-status').textContent), null, { timeout: 90_000 });
+  const fresh = async change => {
+    await page.evaluate(() => document.getElementById('photo-status').textContent = '');
+    await change();
+    await passes();
+  };
+  await fresh(() => page.selectOption('#photo [name=setting]', 'wood'));
+  await picture(page, 'picture-wood');
+  const chooser = page.waitForEvent('filechooser');
+  await page.selectOption('#photo [name=setting]', 'photo');
+  const blue = await page.evaluate(() => {
+    const sheet = Object.assign(document.createElement('canvas'), { width: 80, height: 60 });
+    const c = sheet.getContext('2d');
+    c.fillStyle = '#4070c0';
+    c.fillRect(0, 0, 80, 60);
+    return sheet.toDataURL('image/png').split(',')[1];
+  });
+  await fresh(async () => (await chooser).setFiles({ name: 'blue.png', mimeType: 'image/png', buffer: Buffer.from(blue, 'base64') }));
+  await picture(page, 'picture-photo');
+  const save = page.waitForEvent('download');
+  await page.click('#photo-save');
+  const file = await save;
+  assert.equal(file.suggestedFilename(), 'Bracket.png');
+  const bytes = await readFile(await file.path());
+  assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [800, 600]);
+  // The photo keeps its colour where there is no model.
+  const seen = await page.evaluate(async data => {
+    const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+    const sheet = new OffscreenCanvas(800, 600).getContext('2d', { willReadFrequently: true });
+    sheet.drawImage(image, 0, 0);
+    return [[20, 20], [400, 330]].map(([x, y]) => [...sheet.getImageData(x, y, 1, 1).data.slice(0, 3)]);
+  }, bytes.toString('base64'));
+  [64, 112, 192].forEach((c, i) => assert.ok(Math.abs(seen[0][i] - c) < 8, `${seen[0]}`));
+  assert.ok(seen[1][0] > seen[1][2], `the model is orange, not ${seen[1]}`);
+  await page.click('#photo-close');
+  await fresh(() => page.click('#photo-button'));
+  await done(page);
+});
+
 test('it fits a phone, and turns by touch', async () => {
   const page = await visit({ viewport: { width: 390, height: 780 }, hasTouch: true, ...(engine !== 'firefox' && { isMobile: true }), deviceScaleFactor: 2 });
   await picture(page, 'phone');

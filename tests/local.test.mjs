@@ -100,6 +100,7 @@ test('the page, the folder and Claude see the same files', async () => {
   await page.waitForTimeout(900);
   const pulled = await page.inputValue('#code');
   assert.notEqual(pulled, BRACKET.replace('(70, 32, 6)', '(90, 32, 6)'));
+  for (let i = 0; i < 50 && (await use('read_model')).text !== pulled; i++) await page.waitForTimeout(200);
   assert.equal((await use('read_model')).text, pulled);
   // A new file from Claude is shown, and undo works across all of it.
   await use('write_model', { file: 'ball.muru', code: 'export shape : (f64, f64, f64) -> f64\nshape(x, y, z) = sqrt(x * x + y * y + z * z) - 8\n' });

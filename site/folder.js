@@ -24,10 +24,17 @@ export async function readFolder() {
   return { ...next };
 }
 
-/** Writes the files that changed, and removes the ones that are gone. */
-export async function writeFolder(files) {
+let writing = Promise.resolve();
+/** Writes the files that changed, and removes the ones that are gone. One at a time, so that the newest is always last. */
+export function writeFolder(files) {
+  const now = { ...files };
+  const turn = writing.then(() => write(now));
+  writing = turn.catch(() => {});
+  return turn;
+}
+async function write(files) {
   const before = known;
-  known = { ...files };
+  known = files;
   for (const name of Object.keys(files)) {
     if (before[name] !== files[name]) ok(await fetch(place(name), { method: 'PUT', body: files[name] }));
   }

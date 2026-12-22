@@ -4,6 +4,7 @@ import { append, check, edgeChoices, fromLink, layFlat, locked, moves, nameFor, 
 import { outline, placed, shapeCode, shapes } from './shapes.js';
 import { blank, examples, fetchExample } from './examples.js';
 import { folder, readFolder, watchFolder, writeFolder } from './folder.js';
+import { Photo } from './photo.js';
 import * as store from './store.js';
 
 const $ = id => document.getElementById(id);
@@ -1409,6 +1410,146 @@ $('export-form').addEventListener('submit', async e => {
 });
 $('cancel-export').onclick = () => $('exporting').close();
 $('exporting').addEventListener('close', () => exporting && stopWorker('Stopped.'));
+
+// Pictures
+
+const PASSES = 400;
+const simple = { setting: 'studio', backdrop: '#e9e6df', material: 'satin', colour: '#d9601c', layer: '0', light: '-50', lens: '60', blur: '10', size: '1600x1200' };
+let photo = null;      // the renderer, from the first picture on
+let photoOf = null;    // the model that it has
+let scene = null;      // where its camera is
+let hasPhoto = false;
+let photoTimer = 0;
+const photoForm = () => Object.fromEntries(new FormData($('photo-form')));
+
+/** Starts the picture again. While something moves it is small, and soon after that full size. */
+function takePhoto(quick = false) {
+  clearTimeout(photoTimer);
+  if (!scene || !photoOf) return;
+  const f = photoForm();
+  let [width, height] = f.size.split('x').map(Number);
+  $('photo-canvas').style.setProperty('--shape', width / height);
+  const scale = quick ? Math.min(1, 360 / Math.max(width, height)) : 1;
+  [width, height] = [width, height].map(n => Math.round(n * scale));
+  if (quick) photoTimer = setTimeout(takePhoto, 350);
+  const passes = quick ? 6 : PASSES;
+  photo.take({ view: scene, values, low: bounds.low, high: bounds.high, width, height, setting: f.setting === 'photo' && !hasPhoto ? 'studio' : f.setting,
+    material: f.material, colour: f.colour, backdrop: f.backdrop, layer: Number(f.layer), light: f.light * Math.PI / 180,
+    lens: 0.55 * (0.12 / 0.55) ** (f.lens / 100), blur: (f.blur / 100) ** 2 }, passes, done => {
+    if (!quick) $('photo-status').textContent = done < PASSES ? `${Math.round(done / PASSES * 100)}% done. Download it whenever it looks good.` : 'Done.';
+  }).catch(e => $('photo-status').textContent = e.message);
+}
+function photoRows() {
+  const { setting } = photoForm();
+  $('backdrop-row').hidden = setting !== 'studio';
+  $('photo-choose').hidden = setting !== 'photo';
+  $('photo-help').hidden = setting !== 'photo' || !hasPhoto;
+}
+
+$('photo-button').onclick = attempt(async () => {
+  // A model that was just opened or changed is still being measured.
+  for (let i = 0; i < 100 && !stale && !bounds; i++) await new Promise(done => setTimeout(done, 100));
+  if ($('photo').open) return;
+  if (stale || !bounds) throw new Error(stale ? 'Correct the code first, then make a picture.' : 'The model has no size, so there is nothing to show.');
+  const form = $('photo-form').elements;
+  for (const [name, value] of Object.entries({ ...simple, ...settings.photo })) form[name].value = value;
+  // A photo isn't kept, so it has to be chosen again.
+  if (form.setting.value === 'photo' && !hasPhoto) form.setting.value = 'studio';
+  photoRows();
+  $('photo').showModal();
+  $('photo-status').textContent = 'Preparing…';
+  photo ??= new Photo($('photo-canvas'));
+  photoOf = null;
+  for (const [, name] of model.meshes) photo.setMesh(name, await ask('grid', { mesh: name }));
+  const next = model;
+  if (!await photo.use(next) || !$('photo').open) return;
+  photoOf = next;
+  const [w, h] = photoForm().size.split('x').map(Number);
+  const radius = Math.hypot(...bounds.low.map((l, i) => bounds.high[i] - l)) / 2;
+  scene = { ...view, centre: bounds.low.map((l, i) => (l + bounds.high[i]) / 2), distance: distanceFor(radius, w, h), tilt: Math.max(0.12, view.tilt * 0.75) };
+  takePhoto();
+});
+$('photo-form').addEventListener('input', () => {
+  setting('photo', photoForm());
+  photoRows();
+  takePhoto(true);
+});
+$('photo-form').addEventListener('submit', e => e.preventDefault());
+$('photo-form').elements.setting.addEventListener('change', () => photoForm().setting === 'photo' && !hasPhoto && $('photo-picker').click());
+$('photo-choose').onclick = () => $('photo-picker').click();
+$('photo-picker').onchange = attempt(async () => {
+  const [file] = $('photo-picker').files;
+  $('photo-picker').value = '';
+  if (!file) return;
+  try {
+    const whole = await createImageBitmap(file);
+    const scale = Math.min(1, 4096 / Math.max(whole.width, whole.height));
+    const sheet = new OffscreenCanvas(Math.round(whole.width * scale), Math.round(whole.height * scale));
+    sheet.getContext('2d').drawImage(whole, 0, 0, sheet.width, sheet.height);
+    photo.setPhoto(sheet);
+  } catch {
+    $('photo-status').textContent = `${file.name} isn't a picture that this browser can open.`;
+    return;
+  }
+  hasPhoto = true;
+  photoRows();
+  takePhoto();
+});
+$('photo-save').onclick = attempt(async () => {
+  if (!photo?.layers) return;
+  // Not the small one that is shown while things move
+  if (photo.width !== Number(photoForm().size.split('x')[0])) return $('photo-status').textContent = 'One moment, then press Download again.';
+  download(await photo.file(), `${fileName()}.png`);
+});
+$('photo-close').onclick = () => $('photo').close();
+$('photo').addEventListener('close', () => {
+  clearTimeout(photoTimer);
+  photo?.stop();
+  photoOf = null;
+});
+
+const fingers = new Map();
+$('photo-canvas').addEventListener('pointerdown', e => {
+  $('photo-canvas').setPointerCapture(e.pointerId);
+  fingers.set(e.pointerId, [e.clientX, e.clientY]);
+});
+for (const type of ['pointerup', 'pointercancel']) $('photo-canvas').addEventListener(type, e => fingers.delete(e.pointerId));
+/** Moves the camera of the picture: turning, going sideways and up, and going closer. */
+function moveCamera(dx, dy, sideways, closer = 1) {
+  if (!scene) return;
+  if (sideways) {
+    const cam = camera(scene);
+    const pixel = pixelAt(cam, scene.centre, $('photo-canvas').clientHeight);
+    scene.centre = scene.centre.map((c, i) => c + (dy * cam.up[i] - dx * cam.right[i]) * pixel);
+  } else {
+    scene.turn -= dx * 0.008;
+    scene.tilt = Math.max(0.01, Math.min(1.5, scene.tilt + dy * 0.008));
+  }
+  scene.distance = Math.min(9000, Math.max(2, scene.distance * closer));
+  takePhoto(true);
+}
+$('photo-canvas').addEventListener('pointermove', e => {
+  const old = fingers.get(e.pointerId);
+  if (!old) return;
+  const gap = () => {
+    const [a, b] = [...fingers.values()];
+    return b ? Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])) : 1;
+  };
+  const before = gap();
+  fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  const two = fingers.size > 1;
+  moveCamera((e.clientX - old[0]) / fingers.size, (e.clientY - old[1]) / fingers.size, two || e.shiftKey || e.buttons & 4, before / gap());
+});
+$('photo-canvas').addEventListener('wheel', e => {
+  e.preventDefault();
+  moveCamera(0, 0, false, Math.exp(e.deltaY * (e.deltaMode ? 0.03 : 0.0012)));
+}, { passive: false });
+$('photo-canvas').addEventListener('keydown', e => {
+  const by = { ArrowLeft: [-12, 0], ArrowRight: [12, 0], ArrowUp: [0, -12], ArrowDown: [0, 12], '+': [0, 0, false, 0.9], '=': [0, 0, false, 0.9], '-': [0, 0, false, 1.1] }[e.key];
+  if (!by || e.ctrlKey || e.metaKey) return;
+  e.preventDefault();
+  moveCamera(...by);
+});
 
 // Help
 

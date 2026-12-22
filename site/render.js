@@ -1,14 +1,14 @@
 // Draws a shape by walking along a ray for each pixel. The shape is GLSL from the compiler. Its numbers are uniforms, so
 // changing one doesn't build the program again.
 
-const VERTEX = `#version 300 es
+export const VERTEX = `#version 300 es
 void main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0, 0, 1); }`;
 
 const LENS = 0.4;
 
 // An STL is a grid of distances. Beyond the grid, the closest point of the grid makes a right angle or more with the
 // surface, so this distance is never too long.
-const outside = meshes => `${meshes.map(([i]) => `
+export const outside = meshes => `${meshes.map(([i]) => `
 uniform highp sampler3D mesh${i};
 uniform vec3 low${i}, span${i}, count${i};`).join('')}
 float outside(int index, vec3 p) {${meshes.map(([i]) => `
@@ -160,8 +160,11 @@ export class Renderer {
   }
 
   /** Builds the program for a model. The old one is drawn until this is done. False if another call came first. */
-  async use({ glsl, knobs, meshes }) {
-    const source = fragment(glsl, knobs.length, meshes);
+  use({ glsl, knobs, meshes }) {
+    return this.build(fragment(glsl, knobs.length, meshes), meshes);
+  }
+
+  async build(source, meshes) {
     const turn = this.turn = (this.turn ?? 0) + 1;
     if (source === this.source) return true;
     const gl = this.gl;
@@ -205,6 +208,17 @@ export class Renderer {
     this.meshes.set(name, { texture, count, low, span: count.map(c => (c - 1) * step) });
   }
 
+  bindMeshes(at) {
+    const { gl } = this;
+    this.using.forEach(([i, name], unit) => {
+      const mesh = this.meshes.get(name);
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_3D, mesh?.texture ?? null);
+      gl.uniform1i(at(`mesh${i}`), unit);
+      for (const key of ['low', 'span', 'count']) gl.uniform3fv(at(key + i), mesh?.[key] ?? [1, 1, 1]);
+    });
+  }
+
   dropMesh(name) {
     this.gl.deleteTexture(this.meshes.get(name)?.texture ?? null);
     this.meshes.delete(name);
@@ -230,13 +244,7 @@ export class Renderer {
     gl.uniform4fv(at('cut'), cut ?? [0, 0, 0, 1e9]);
     gl.uniform1i(at('hot'), hot);
     if (values.length) gl.uniform1fv(at('value'), values);
-    this.using.forEach(([i, name], unit) => {
-      const mesh = this.meshes.get(name);
-      gl.activeTexture(gl.TEXTURE0 + unit);
-      gl.bindTexture(gl.TEXTURE_3D, mesh?.texture ?? null);
-      gl.uniform1i(at(`mesh${i}`), unit);
-      for (const key of ['low', 'span', 'count']) gl.uniform3fv(at(key + i), mesh?.[key] ?? [1, 1, 1]);
-    });
+    this.bindMeshes(at);
     if (frame) {
       gl.enable(gl.BLEND);
       gl.blendColor(0, 0, 0, 1 / (frame + 1));

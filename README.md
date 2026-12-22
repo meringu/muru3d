@@ -26,9 +26,12 @@ shape(x, y, z) =
 - Add shapes where you press the model: boxes, cylinders, holes, slots, letters, holes for screws and threaded inserts.
 - Draw outlines and give them a height, cut threads, and repeat things with lists and recursion.
 - Measure, cut the model open, lay it on another side, and see which walls are thin and which undersides need support.
+- Make a picture with real light and shadows, in a studio, on a table or in your own photo, in plastic, metal or clear resin.
 - Import STL files. Each one stays in its own file, and the code uses it as one shape: `bracket.shape(p)`.
 - Split a model into parts. `import "knob.muru"` uses the functions that `knob.muru` exports.
 - Export 3MF or STL, with all parts side by side in one file if you like. Save everything in one `.muru3d` file, which is a zip, or send a link that holds the model.
+
+![A chess rook in glossy blue plastic on a wooden table, made with Picture](tests/picture.jpg)
 
 Everything runs in the browser. Models are kept there and aren't sent anywhere.
 
@@ -46,11 +49,12 @@ appears there, and what you pull changes the file. The program also works alone:
 ## How it works
 
 The Murulang compiler turns `shape` into a flat list of operations in which every number of the source is an input. That
-list is used in four ways:
+list is used in five ways:
 
 | Use | Where |
 | --- | --- |
 | GLSL, to draw the model by walking along a ray for each pixel | `site/render.js` |
+| The same GLSL, to follow light as it bounces, for pictures | `site/photo.js` |
 | Slopes for each number, to find which numbers move a surface and what a pull changes them to | `src/drag.rs` |
 | Ranges over a whole box, to skip empty space | `src/mesh.rs` |
 | Distances for many points at once, to make triangles by dual contouring | `src/mesh.rs` |

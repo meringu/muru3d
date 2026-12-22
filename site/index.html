@@ -29,6 +29,7 @@
   <button type="button" id="help-button">Help</button>
   <button type="button" id="share">Copy link</button>
   <button type="button" id="save">Save file</button>
+  <button type="button" id="photo-button">Picture</button>
   <button type="button" id="export-button" class="main">Export<span> for printing</span></button>
 </header>
 <main>
@@ -141,6 +142,26 @@
   </form>
 </dialog>
 
+<dialog id="photo" aria-labelledby="photo-title">
+  <div id="photo-stage"><canvas id="photo-canvas" tabindex="0" role="application" aria-label="The picture. Arrow keys turn the model, plus and minus zoom."></canvas></div>
+  <form id="photo-form">
+    <h2 id="photo-title">Picture</h2>
+    <label>Setting <select name="setting"><option value="studio">Studio</option><option value="wood">Wooden table</option><option value="marble">Marble</option><option value="concrete">Concrete</option><option value="photo">Your own photo</option></select></label>
+    <button type="button" id="photo-choose" hidden>Choose a photo</button>
+    <p id="photo-help" class="soft" hidden>Turn and zoom until the model stands on the surface in the photo. Drag with Shift, or with two fingers, to move it. The photo stays on this computer.</p>
+    <label id="backdrop-row">Backdrop <input type="color" name="backdrop"></label>
+    <label>Material <select name="material"><option value="matte">Matte plastic</option><option value="satin">Satin plastic</option><option value="gloss">Glossy plastic</option><option value="metal">Metal</option><option value="clear">Clear resin</option></select></label>
+    <label>Colour <input type="color" name="colour"></label>
+    <label><span>Print layers</span> <select name="layer"><option value="0">Smooth</option><option value="0.12">0.12 mm</option><option value="0.2">0.2 mm</option><option value="0.28">0.28 mm</option></select></label>
+    <label>Light from <input type="range" name="light" min="-180" max="180" step="5"></label>
+    <label>Lens <input type="range" name="lens" min="0" max="100" step="5" aria-label="Lens, from wide to long"></label>
+    <label>Blur <input type="range" name="blur" min="0" max="100" step="5" aria-label="Blur in front of and behind the model"></label>
+    <label>Size <select name="size"><option value="800x600">800 × 600</option><option value="1600x1200">1600 × 1200</option><option value="1600x1600">1600 × 1600</option><option value="1080x1350">1080 × 1350</option><option value="1920x1080">1920 × 1080</option><option value="3840x2160">3840 × 2160</option></select></label>
+    <p id="photo-status" role="status"></p>
+    <p class="row"><button type="button" id="photo-save" class="main">Download</button> <button type="button" id="photo-close">Close</button></p>
+  </form>
+</dialog>
+
 <dialog id="naming" aria-labelledby="naming-title">
   <h2 id="naming-title"></h2>
   <form id="naming-form" method="dialog">
@@ -179,6 +200,8 @@
     <li><b>Cut open</b> shows the inside. You can pull the surfaces in there too.</li>
     <li><b>Check print</b> colours walls that are too thin, and undersides that lean out more than 45° and may need support.</li>
   </ul>
+  <h3>Make a picture</h3>
+  <p><b>Picture</b> shows the model with real light, on a table or in a studio. Drag to turn it. It starts grainy and gets cleaner by itself, and you can download it at any time. With your own photo as the setting, the model stands in the photo and its shadow falls there.</p>
   <h3>Repeat things</h3>
   <p>A list and <code>list.fold</code> put a shape in several places. Add <code>import std/list</code>, and then:</p>
   <pre class="code">list.fold([(10, 5), (-10, 5)], plate, (all, (a, b)) =&gt;
@@ -202,6 +225,7 @@
 </dialog>
 <input type="file" id="picker" accept=".muru3d,.muru,.stl" multiple hidden>
 <input type="file" id="stl-picker" accept=".stl" hidden>
+<input type="file" id="photo-picker" accept="image/*" hidden>
 <noscript>Muru3D needs JavaScript.</noscript>
 <script type="module" src="main.js"></script>
 </body>
