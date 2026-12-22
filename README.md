@@ -22,6 +22,7 @@ shape(x, y, z) =
 
 - Press a surface to see every number that moves it, and pull it or type a value. Pulls can go in round steps, and a line
   that ends with `# locked` keeps its numbers.
+- Drag a shape to move it, and press an edge to round or bevel it.
 - Add shapes where you press the model: boxes, cylinders, holes, slots, letters, holes for screws and threaded inserts.
 - Draw outlines and give them a height, cut threads, and repeat things with lists and recursion.
 - Measure, cut the model open, lay it on another side, and see which walls are thin and which undersides need support.

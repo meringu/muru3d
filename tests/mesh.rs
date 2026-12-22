@@ -132,7 +132,7 @@ fn every_example_makes_a_closed_mesh() {
         assert!(closed(&small), "{path:?}");
         assert!(small.triangles.len() * 10 < t.triangles.len() * 8, "{path:?}");
         near(small.volume() / t.volume(), 1.0, 0.002);
-        let expected = if path.ends_with("bolt.muru") { 2 } else { 1 };
+        let expected = if ["bolt", "box", "gears"].iter().any(|n| path.file_stem().unwrap() == *n) { 2 } else { 1 };
         assert_eq!((t.pieces(), small.pieces()), (expected, expected), "{path:?}");
     }
 }

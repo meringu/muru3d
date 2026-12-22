@@ -132,6 +132,45 @@ export function layFlat(source, normal, lib) {
   return `${imports}${source.slice(0, head.index)}${heading}${line}${body}`;
 }
 
+/** The source without comments and text, with everything else where it was. */
+const bare = source => source.replace(/"(?:[^"\\\n]|\\.)*"|#.*/g, s => ' '.repeat(s.length));
+
+// What takes the place of each function when its edges are changed. Each takes one more number at the end.
+const edges = {
+  round: { join: 'blend', cut: 'blend_cut', box: 'rounded_box', cylinder: 'rounded_cylinder' },
+  bevel: { join: 'chamfer', cut: 'chamfer_cut', box: 'chamfered_box' },
+};
+
+/** The source with one call changed at a time, so that its edges are round or bevelled. */
+export function edgeChoices(source, kind, size, lib) {
+  if (!lib) return [];
+  const code = bare(source);
+  const out = [];
+  for (const call of code.matchAll(new RegExp(`\\b${lib}\\.(${Object.keys(edges[kind]).join('|')})\\(`, 'g'))) {
+    let [at, depth] = [call.index + call[0].length, 1];
+    for (; at < code.length && depth; at++) depth += { '(': 1, ')': -1 }[code[at]] ?? 0;
+    if (depth) continue;
+    const head = `${source.slice(0, call.index)}${lib}.${edges[kind][call[1]]}(${source.slice(call.index + call[0].length, at - 1)}, `;
+    out.push({ source: `${head}${size}${source.slice(at - 1)}`, number: head.length });
+  }
+  return out;
+}
+
+/** The numbers of `move` in groups: each has the places of its knobs, by axis. */
+export function moves(source, knobs) {
+  const names = ['right', 'back', 'up'];
+  const code = bare(source);
+  const out = [];
+  let last = null;
+  knobs.map((k, i) => ({ ...k, i, axis: names.indexOf(k.label) })).filter(k => k.axis >= 0).sort((a, b) => a.start - b.start).forEach(k => {
+    const between = last && code.slice(last.end, k.start);
+    if (!last || k.axis <= last.axis || /[)\n]/.test(between)) out.push([]);
+    out.at(-1).push({ knob: k.i, axis: k.axis });
+    last = k;
+  });
+  return out;
+}
+
 /** Adds a step to the end of a shape. Returns the new source and where the step is in it. */
 export function append(source, ending, how, code, imports = '') {
   const lib = ending.solid ?? 'solid';

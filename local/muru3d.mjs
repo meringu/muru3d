@@ -174,7 +174,10 @@ function facts(name, made, mesh) {
     const out = n.map(x => x / long);
     const hit = engine.pick(middle.map((c, k) => c + out[k] * made.step), out.map(x => -x), made.step * 3);
     const thick = hit && engine.thickness(hit.point, hit.normal, 50);
-    if (Number.isFinite(thick) && (!thin || thick < thin.thick)) thin = { thick, at: hit.point };
+    if (!Number.isFinite(thick) || (thin && thick >= thin.thick)) continue;
+    // A wall has two sides that face away from each other. Without this, every sharp edge would be a thin wall.
+    const other = engine.pick(hit.point.map((c, k) => c - hit.normal[k] * (thick + made.step)), hit.normal, made.step * 2);
+    if (other && other.normal.reduce((sum, c, k) => sum + c * hit.normal[k], 0) < -0.7) thin = { thick, at: hit.point };
   }
   lines.push(steep > 1 ? `${Math.round(steep)} mm² leans out more than 45° and may need support, starting at ${point(lowest)}.` : 'Nothing leans out more than 45°, so it needs no support as it stands.');
   if (thin) lines.push(`The thinnest wall found is ${round(thin.thick)} mm, at ${point(thin.at)}.`);

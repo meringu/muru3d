@@ -1,0 +1,30 @@
+import "solid.muru"
+
+# A box and its lid, made from the same numbers. Pull the box, and the lid still fits.
+width = 70
+depth = 46
+height = 28
+wall = 2
+# Room between the lid and the box, on each side
+gap = 0.2
+corner = 6
+
+export shape : (f64, f64, f64) -> f64
+shape(x, y, z) =
+  apart = width / 2 + 5
+  solid.join(box((x + apart, y, z)), lid((x - apart, y, z)))
+
+# Both stand on z = 0.
+box((x, y, z)) =
+  outside = solid.plate((x, y, z - height / 2), (width, depth, height), corner)
+  inside = solid.plate((x, y, z - height / 2 - wall), (width - 2 * wall, depth - 2 * wall, height), corner - wall)
+  solid.cut(outside, inside)
+
+lid((x, y, z)) =
+  top = solid.plate((x, y, z - wall / 2), (width, depth, wall), corner)
+  rim = solid.cut(filling((x, y, z), wall + gap, 6), filling((x, y, z - wall), wall + gap + 1.6, 6))
+  solid.join(top, rim)
+
+# What fits in the box, with this much room to the outside
+filling((x, y, z), edge, tall) =
+  solid.plate((x, y, z - tall / 2), (width - 2 * edge, depth - 2 * edge, tall), corner - edge)

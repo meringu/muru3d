@@ -1,6 +1,6 @@
 import { load } from './engine.js';
 import { FRAMES, Renderer, camera, distanceFor, dot, kept, pixelAt, project as toScreen, rayAt } from './render.js';
-import { append, check, fromLink, layFlat, locked, nameFor, pack, pack3mf, showing, stem, toLink, toggleLock, unpack } from './project.js';
+import { append, check, edgeChoices, fromLink, layFlat, locked, moves, nameFor, pack, pack3mf, showing, stem, toLink, toggleLock, unpack } from './project.js';
 import { outline, placed, shapeCode, shapes } from './shapes.js';
 import { blank, examples, fetchExample } from './examples.js';
 import { folder, readFolder, watchFolder, writeFolder } from './folder.js';
@@ -255,8 +255,8 @@ function drawLines() {
 }
 
 function drawArrow() {
-  const show = grip && hot >= 0 && tool === 'pull' && !stale;
-  $('arrow').toggleAttribute('hidden', !show);
+  const show = grip && hot >= 0 && (tool === 'pull' || drag?.moves) && !stale;
+  $('arrow').toggleAttribute('hidden', !show || !!drag?.moves);
   $('label').hidden = !show;
   if (!show) return;
   const cam = camera(view);
@@ -272,7 +272,7 @@ function drawArrow() {
   $('arrow').querySelector('path').setAttribute('d',
     `M${tx + ux * 14} ${ty + uy * 14}L${tx - uy * 7} ${ty + ux * 7}L${tx + uy * 7} ${ty - ux * 7}Z`);
   const label = $('label');
-  label.textContent = drag?.stuck ? `${title(hot)} (can't go there)` : title(hot);
+  label.textContent = drag?.moves ? drag.moves.map(m => title(m.knob)).join(', ') : drag?.stuck ? `${title(hot)} (can't go there)` : title(hot);
   const [lx, ly] = [Math.min(x + 14, w - label.offsetWidth - 8), Math.min(y + 14, h - 40)];
   label.style.translate = `${Math.max(8, lx)}px ${Math.max(8, ly)}px`;
 }
@@ -625,7 +625,7 @@ function choose(k) {
 function showKnobs() {
   $('knobs-title').textContent = stale ? 'Correct the code to go on'
     : !listed.length ? 'Pull a surface, or put the cursor in a number'
-      : grip ? 'Numbers that move this surface' : listed.length > 1 ? 'Numbers of the new shape' : 'The number at the cursor';
+      : grip ? 'Numbers that move this surface' : listed.length > 1 ? 'Numbers of the new shape' : 'The chosen number';
   $('knobs').classList.toggle('idle', hot < 0);
   $('value-label').hidden = $('lock').hidden = hot < 0;
   const focused = $('choices').contains(document.activeElement) ? [...$('choices').children].indexOf(document.activeElement) : -1;
@@ -686,20 +686,23 @@ $('value').addEventListener('change', () => {
 
 const hints = {
   pull: '',
+  move: 'Drag a shape. Hold Shift to move it up or down.',
+  round: 'Press an edge of the model to round it.',
+  bevel: 'Press an edge of the model to bevel it.',
   measure: 'Press the model to see how thick it is there. Press a second place for the distance.',
   flat: 'Press the side that should lie on the print bed.',
 };
 for (const [kind, { name, cut }] of Object.entries(shapes)) {
   hints[kind] = `Press the model where the ${name[1] === '3' ? name : name.toLowerCase()} ${kind === 'letters' ? 'go' : 'goes'}.${cut && !['screw', 'insert'].includes(kind) ? ' It goes right through.' : ''}`;
-  if (!$('tools').querySelector(`[data-tool=${kind}]`)) $('more').add(new Option(name, kind));
+  if (!$('tools').querySelector(`[data-tool=${kind}]`)) $('more-shapes').append(new Option(name, kind));
 }
 function setTool(name) {
   tool = name;
   [hover, ruler] = [null, []];
   for (const b of $('tools').querySelectorAll('[data-tool]')) b.setAttribute('aria-pressed', b.dataset.tool === name);
-  const other = shapes[name] && [...$('more').options].some(o => o.value === name);
+  const other = [...$('more').options].some(o => o.value === name);
   $('more').value = other ? name : '';
-  $('more').classList.toggle('chosen', !!other);
+  $('more').classList.toggle('chosen', other);
   $('hint-text').textContent = hints[name];
   $('middle').hidden = !shapes[name];
   canvas.classList.toggle('adding', name !== 'pull');
@@ -754,6 +757,36 @@ function aligned(hit) {
     return close[0] ?? c;
   });
   return { ...hit, point };
+}
+
+/** Rounds or bevels the edge at a place: tries every call that could have made it, and keeps the one that changes it most. */
+function changeEdge(hit) {
+  const kind = tool;
+  const size = Number((widestSide() / 30).toPrecision(1));
+  const here = [0, 1, 2].flatMap(i => [-1, 1].map(s => hit.point.map((c, j) => c + (i === j ? s * size / 8 : 0))));
+  here.push(hit.point);
+  const old = here.map(p => engine.distance(p));
+  const text = source();
+  let best = { change: size * 0.002 };
+  for (const choice of edgeChoices(text, kind, size, model.ending?.solid ?? 'solid')) {
+    engine.setFiles({ ...project.files, [project.open]: choice.source });
+    if (!engine.compile(project.open).ok) continue;
+    const change = here.reduce((sum, p, i) => sum + Math.abs(engine.distance(p) - old[i]), 0) / here.length;
+    if (change > best.change) best = { change, ...choice };
+  }
+  engine.setFiles(project.files);
+  engine.compile(project.open);
+  if (!best.source) return toast(`There is no edge here that Muru3D can ${kind}. Zoom in and press right on it.`);
+  remember();
+  setTool('pull');
+  setSource(best.source);
+  [grip, hot, listed] = [null, -1, []];
+  compile();
+  const k = model.knobs.findIndex(k => k.start === best.number);
+  if (k < 0) return;
+  listed = [k];
+  choose(k);
+  reveal(model.knobs[k]);
 }
 
 function measureAt(hit) {
@@ -830,6 +863,7 @@ canvas.addEventListener('pointerdown', e => {
     return;
   }
   press = e.button === 0 ? at : null;
+  if (e.button === 0 && tool === 'move') return startMove(at);
   if (e.button !== 0 || e.shiftKey || tool !== 'pull') return;
   const hit = pickAt(at);
   if (!hit) return;
@@ -844,7 +878,7 @@ canvas.addEventListener('pointerdown', e => {
   }
   reveal(model.knobs[hot]);
   const cam = camera(view);
-  drag = { grip: hit, knob: model.knobs[hot], before: snapshot(), text: source(), from: at, start: values[hot] };
+  drag = { grip: hit, before: snapshot(), text: source(), from: at, start: values[hot] };
   // Pulling towards the eye can't be measured along the arrow, so there up means out.
   drag.flat = Math.abs(dot(hit.normal, rayTo(cam, at))) > 0.97;
   drag.zero = drag.flat ? 0 : reach(cam, at);
@@ -853,10 +887,88 @@ canvas.addEventListener('pointerdown', e => {
   canvas.classList.add('pulling');
 });
 
+function startMove(at) {
+  const hit = pickAt(at);
+  if (!hit) return;
+  // The last `move` in the code that this surface follows, as with other numbers
+  const near = hit.movers.map(m => m.knob);
+  const group = moves(source(), model.knobs).findLast(g => g.some(m => near.includes(m.knob)));
+  const free = group?.filter(m => !isLocked(m.knob));
+  if (!free?.length) {
+    toast(group ? 'The numbers that move this are locked.' : 'This shape has no solid.move in this file, so it can\'t be moved here.');
+    return;
+  }
+  press = null;
+  grip = hit;
+  listed = group.map(m => m.knob);
+  choose((free.find(m => near.includes(m.knob)) ?? free[0]).knob);
+  reveal(model.knobs[hot]);
+  const cam = camera(view);
+  drag = { grip: hit, before: snapshot(), text: source(), from: at, pixel: pixelAt(cam, hit.point, canvas.clientHeight),
+    moves: free.map(m => ({ ...m, start: values[m.knob], way: engine.way(m.knob, hit.point, [0, 1, 2].map(i => i === m.axis ? 1 : 0), widestSide()) })) };
+  canvas.classList.add('pulling');
+}
+
+/** Moves a shape with the pointer, over a plane or up and down. */
+function move(at, upright) {
+  if (!drag.moved && Math.hypot(at[0] - drag.from[0], at[1] - drag.from[1]) < 3) return;
+  drag.moved = true;
+  const cam = camera(view);
+  const { point } = drag.grip;
+  const ahead = cam.forward.map(Math.abs);
+  // The ground, unless it is seen almost from the side
+  const axis = !upright && ahead[2] > 0.3 ? 2 : ahead[0] > ahead[1] ? 0 : 1;
+  const meets = place => {
+    const ray = rayTo(cam, place);
+    const t = (point[axis] - cam.eye[axis]) / ray[axis];
+    return t > 0 && t < cam.far ? cam.eye.map((c, i) => c + ray[i] * t) : null;
+  };
+  const [from, to] = [meets(drag.from), meets(at)];
+  if (!from || !to) return;
+  const by = to.map((c, i) => upright && i !== 2 ? 0 : c - from[i]);
+  const text = [];
+  for (const { knob, start, way } of drag.moves) {
+    const value = stepped(start + dot(by, way), drag.pixel, dot(by, way));
+    values[knob] = value;
+    engine.setKnob(knob, value);
+    text.push({ knob, value });
+  }
+  drag.now = point.map((c, i) => c + drag.moves.reduce((sum, m) => sum + (values[m.knob] - m.start) * m.way[i], 0));
+  writeNumbers(text);
+}
+
+/** Puts several numbers in the code that a drag started with. */
+function writeNumbers(changes) {
+  let text = drag.text;
+  const old = model.knobs;
+  const next = old.map(k => ({ ...k }));
+  for (const { knob, value } of changes.toSorted((a, b) => old[b.knob].start - old[a.knob].start)) {
+    const done = rewrite(text, old[knob], value);
+    text = done.text;
+    const shift = done.length - (old[knob].end - old[knob].start);
+    next.forEach((k, i) => {
+      if (i === knob) k.end = k.start + done.length;
+      else if (old[i].start > old[knob].start) [k.start, k.end] = [k.start + shift, k.end + shift];
+    });
+  }
+  setSource(text);
+  showCode(text, next);
+  showKnobs();
+  redraw(true);
+}
+
+/** A value in the steps that were chosen. Otherwise in what the pointer can aim at from here: closer in means finer. */
+function stepped(value, aim, changed = 1) {
+  if (!changed) return value;
+  const ten = 10 ** Math.max(-6, Math.min(0, Math.floor(Math.log10(aim))));
+  const step = settings.steps === 'auto' ? [ten, 5 * ten, 10 * ten].find(s => s >= aim * 0.7) ?? ten : Number(settings.steps);
+  return Number((Math.round(value / step) * step).toFixed(6));
+}
+
 canvas.addEventListener('pointermove', e => {
   const [at, before] = [place(e), touches.get(e.pointerId)];
   if (!before) {
-    if (e.pointerType === 'mouse' && tool === 'pull') canvas.classList.toggle('surface', !!pickAt(at)?.movers.length);
+    if (e.pointerType === 'mouse' && (tool === 'pull' || tool === 'move')) canvas.classList.toggle('surface', !!pickAt(at)?.movers.length);
     if (e.pointerType === 'mouse' && shapes[tool]) {
       const hit = pickAt(at);
       hover = hit && placed(tool, aligned(hit), widestSide());
@@ -873,7 +985,7 @@ canvas.addEventListener('pointermove', e => {
     zoom(pinch / now);
     pinch = now;
     turn(dx / 2, dy / 2);
-  } else if (drag) pull(at);
+  } else if (drag) drag.moves ? move(at, e.shiftKey) : pull(at);
   else if (e.shiftKey || e.buttons & 4) {
     const cam = camera(view);
     const pixel = pixelAt(cam, view.centre, canvas.clientHeight);
@@ -906,20 +1018,11 @@ function pull(at) {
   const exact = engine.solve(hot, target, view.distance);
   drag.stuck = !Number.isFinite(exact);
   if (!drag.stuck) {
-    // Unless steps were chosen, round to what the pointer can aim at from here: closer in means finer steps.
-    const aim = drag.pixel / Math.abs(drag.speed);
-    const ten = 10 ** Math.max(-6, Math.min(0, Math.floor(Math.log10(aim))));
-    const fine = settings.steps === 'auto' ? [ten, 5 * ten, 10 * ten].find(s => s >= aim * 0.7) ?? ten : Number(settings.steps);
-    const value = Number((Math.round(exact / Math.min(fine, 1e3)) * fine).toFixed(6));
+    const value = stepped(exact, drag.pixel / Math.abs(drag.speed));
     drag.now = target;
     values[hot] = value;
     engine.setKnob(hot, value);
-    const { text, length } = rewrite(drag.text, drag.knob, value);
-    setSource(text);
-    const shift = length - (drag.knob.end - drag.knob.start);
-    showCode(text, model.knobs.map((k, i) => i === hot ? { ...k, end: k.start + length }
-      : k.start > drag.knob.start ? { ...k, start: k.start + shift, end: k.end + shift } : k));
-    showKnobs();
+    writeNumbers([{ knob: hot, value }]);
   }
   redraw(true);
 }
@@ -962,6 +1065,8 @@ for (const type of ['pointerup', 'pointercancel']) {
           if (!stale) toast('There is no surface here.');
         } else if (tool === 'measure') measureAt(hit);
         else if (tool === 'flat') flatten(hit, at);
+        else if (tool === 'round' || tool === 'bevel') changeEdge(hit);
+        else if (tool === 'move') toast('Drag the shape to move it.');
         else add(aligned(hit));
       }
     }

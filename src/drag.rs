@@ -1,6 +1,6 @@
 //! Picking and dragging: which numbers in the source move this piece of surface, and what should they be?
 
-use crate::{Vec3, along, length};
+use crate::{Vec3, along, cross, dot, length};
 use murulang::shape::Shape;
 use murulang::tape::Outside;
 
@@ -63,6 +63,36 @@ pub fn movers(shape: &Shape, knobs: &[f64], outside: &dyn Outside, p: Vec3) -> V
         weak(a.1).cmp(&weak(b.1)).then(if weak(a.1) { by_speed } else { by_place })
     });
     found
+}
+
+/// The way the shape around `p` goes when knob `k` grows by 1, if the knob moves it without changing it. Points around `p`
+/// tell: there the distance changes by the slope against that way. Where they leave it open, it is `guess`.
+pub fn way(shape: &Shape, knobs: &[f64], outside: &dyn Outside, k: usize, p: Vec3, guess: Vec3, size: f64) -> Vec3 {
+    let mut m = [[0.0; 3]; 3];
+    let mut v = [0.0; 3];
+    let mut add = |w: f64, g: Vec3, value: f64| {
+        for i in 0..3 {
+            v[i] += w * g[i] * value;
+            (0..3).for_each(|j| m[i][j] += w * g[i] * g[j]);
+        }
+    };
+    for (i, g) in guess.into_iter().enumerate() {
+        add(1e-6, std::array::from_fn(|j| (i == j) as u8 as f64), g);
+    }
+    for step in 0..7 {
+        let r = size * 0.005 * 2f64.powi(step);
+        for i in 0..27 {
+            let d = [i % 3, i / 3 % 3, i / 9].map(|c| c as f64 - 1.0);
+            let (_, slopes) = shape.slopes(along(p, d, r), knobs, outside);
+            if slopes[3 + k].abs() > 1e-6 && slopes.iter().all(|s| s.is_finite()) {
+                // Close points count for more: further away there may be a mirror image.
+                add(4f64.powi(-step), [slopes[0], slopes[1], slopes[2]], -slopes[3 + k]);
+            }
+        }
+    }
+    let rows = [cross(m[1], m[2]), cross(m[2], m[0]), cross(m[0], m[1])];
+    let size = dot(m[0], rows[0]);
+    std::array::from_fn(|i| (0..3).map(|j| rows[j][i] * v[j]).sum::<f64>() / size)
 }
 
 /// The value of knob `k` that puts the surface at `target`, close to its present value. None if there isn't one.

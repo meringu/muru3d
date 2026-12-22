@@ -1,6 +1,6 @@
 //! The interface for the page. Numbers go in and out through `BUFFER`; text and files through `DATA`.
 
-use crate::drag::{movers, normal, pick, solve, thickness};
+use crate::drag::{movers, normal, pick, solve, thickness, way};
 use crate::stl::Mesh;
 use crate::{Meshes, SOLID, TEXT, library, mesh, simplify};
 use murulang::diag::Diag;
@@ -336,6 +336,23 @@ pub extern "C" fn corners() -> usize {
         let points = s.made.points.iter().flatten().flat_map(|c| (*c as f32).to_le_bytes());
         write(0, &[s.made.points.len() as f64]);
         give(points.chain(s.made.triangles.iter().flatten().flat_map(|i| i.to_le_bytes())).collect())
+    })
+}
+
+/// In: a point. Gives the distance from there to the surface.
+#[unsafe(no_mangle)]
+pub extern "C" fn distance_at() -> f64 {
+    STATE.with_borrow(|s| s.shape.as_ref().map_or(f64::NAN, |shape| shape.distance(read(0), &s.knobs, &s.meshes)))
+}
+
+/// In: a point on the surface, the likely way, and the size of the model. Out: the way that knob `k` moves it.
+#[unsafe(no_mangle)]
+pub extern "C" fn way_of(k: usize) {
+    let (p, guess, [size]) = (read(0), read(3), read(6));
+    STATE.with_borrow(|s| {
+        if let Some(shape) = &s.shape {
+            write(0, &way(shape, &s.knobs, &s.meshes, k, p, guess, size));
+        }
     })
 }
 

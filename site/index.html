@@ -40,11 +40,12 @@
     <div id="top">
     <div id="tools" role="toolbar" aria-label="Tools">
       <button type="button" data-tool="pull" aria-pressed="true">Pull</button>
+      <button type="button" data-tool="move" aria-pressed="false">Move</button>
       <button type="button" data-tool="box" aria-pressed="false">Box</button>
       <button type="button" data-tool="cylinder" aria-pressed="false">Cylinder</button>
       <button type="button" data-tool="sphere" aria-pressed="false">Sphere</button>
       <button type="button" data-tool="hole" aria-pressed="false">Hole</button>
-      <select id="more" aria-label="More shapes"><option value="">More shapes</option></select>
+      <select id="more" aria-label="More tools"><option value="">More</option><optgroup label="Edges"><option value="round">Round an edge</option><option value="bevel">Bevel an edge</option></optgroup><optgroup label="Shapes" id="more-shapes"></optgroup></select>
       <button type="button" id="import">Add STL</button>
       <button type="button" data-tool="measure" aria-pressed="false">Measure</button>
       <button type="button" data-tool="flat" aria-pressed="false">Lay flat</button>
@@ -155,6 +156,8 @@
   <h3>Change a model</h3>
   <ul>
     <li><b>Pull a surface.</b> The number that controls it changes in the code. The panel under the code lists the other numbers that move the same surface; press one to pull that instead.</li>
+    <li><b>Move a shape.</b> With Move, drag it over the ground, or in a view from the front or the side, over that plane. Hold Shift to go up or down. This changes the numbers of its <code>solid.move</code>.</li>
+    <li><b>Round or bevel an edge.</b> Both are under More. Press the edge, and then pull it to change the size.</li>
     <li><b>Put the cursor in a number.</b> The part of the model that depends on it lights up.</li>
     <li><b>Add a shape.</b> Pick a shape, then press the place where it goes. Near the middle of the model it moves to the exact middle.</li>
     <li><b>Lock a line.</b> A line that ends with <code># locked</code> keeps its numbers when you pull. The button in the panel adds and removes that.</li>

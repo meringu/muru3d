@@ -240,6 +240,53 @@ test('a locked line keeps its numbers, and steps are round', async () => {
   await done(page);
 });
 
+test('a shape is moved by dragging it', async () => {
+  const page = await visit();
+  const [x, y] = await middle(page);
+  const move = async text => (await code(page)).match(new RegExp(`${text} = .*?move\\(p, \\(([^)]*)\\)`))[1].split(', ').map(Number);
+  await page.click('[data-tool=move]');
+  await drag(page, [x, y - 60], [x + 60, y - 60]);
+  await picture(page, 'moving');
+  await page.mouse.up();
+  const [right, back, up] = await move('post');
+  assert.ok(right > 3 && back > 1 && up === 15, `${right} ${back} ${up}`);
+  await page.waitForTimeout(700);
+  await page.keyboard.press('Control+z');
+  assert.deepEqual(await move('post'), [0, 0, 15]);
+  await page.waitForTimeout(700);
+  await page.keyboard.down('Shift');
+  await drag(page, [x, y - 60], [x, y - 90]);
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  const lifted = await move('post');
+  assert.ok(lifted[0] === 0 && lifted[1] === 0 && lifted[2] > 17, String(lifted));
+  await done(page);
+});
+
+test('pressing an edge rounds or bevels it', async () => {
+  const page = await visit();
+  // From above, the rim of the post is a circle with a radius of 9 mm around the middle.
+  await page.click('[data-look=top]');
+  await page.waitForTimeout(600);
+  const [x, y] = await middle(page);
+  const width = await page.evaluate(() => document.getElementById('canvas').clientHeight);
+  await page.selectOption('#more', 'round');
+  await page.mouse.click(x, y + 1);
+  assert.match(await page.textContent('#toast'), /no (edge|surface) here/);
+  await picture(page, 'top');
+  let found = false;
+  for (let r = 0.02; r < 0.2 && !found; r += 0.004) {
+    await page.selectOption('#more', 'round');
+    await page.mouse.click(x, y - r * width);
+    found = /rounded_cylinder|blend_cut/.test(await code(page));
+  }
+  assert.ok(found, await code(page));
+  assert.equal(await page.textContent('#errors'), '');
+  await settled(page);
+  await picture(page, 'rounded');
+  await done(page);
+});
+
 test('measuring, cutting open, checking and laying flat', async () => {
   const page = await visit();
   const [x, y] = await middle(page);

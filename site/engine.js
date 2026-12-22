@@ -60,6 +60,16 @@ export async function load(file) {
       numbers().set([...target, scale]);
       return wasm.solve_knob(knob);
     },
+    distance(point) {
+      numbers().set(point);
+      return wasm.distance_at();
+    },
+    /** The way that a number moves the shape around a point. `guess` is for when that can't be told. */
+    way(knob, point, guess, size) {
+      numbers().set([...point, ...guess, size]);
+      wasm.way_of(knob);
+      return [...numbers().slice(0, 3)];
+    },
     /** How thick the shape is below a point on its surface. NaN if it is thicker than `far`. */
     thickness(point, normal, far) {
       numbers().set([...point, ...normal, far]);

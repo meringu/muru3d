@@ -1,0 +1,34 @@
+import "solid.muru"
+import std/math
+
+# Two gears that turn together. The size of a tooth is the same for both; the number of teeth is not.
+tooth = 2
+height = 8
+# Room between the teeth
+gap = 0.2
+# The gears are printed apart. With 0 they are where they turn.
+spread = 6
+
+export shape : (f64, f64, f64) -> f64
+shape(x, y, z) =
+  apart = (24 + 13) * tooth / 2 + spread
+  large = gear((x, y, z), 24)
+  # Turned by half a tooth, so that a tooth meets a space
+  small = gear(solid.turn_z((x - apart, y, z), 180 + 180 / 13), 13)
+  solid.join(large, small)
+
+gear(p, teeth) =
+  (x, y, z) = solid.around(p, teeth)
+  out = sqrt(x * x + y * y)
+  middle = teeth * tooth / 2
+  # The sides follow the curve that keeps gears turning evenly, for a pressure angle of 20 degrees.
+  base = middle * 0.9396926207859084
+  half = math.tau / 4 / teeth + curve(middle / base) - curve(max(out, base) / base)
+  side = (abs(math.atan2(y, x)) - half) * out * 0.8 + gap / 2
+  teeth_part = max(side, out - middle - tooth)
+  flat = min(teeth_part, out - middle + 1.25 * tooth)
+  solid.extrude(max(flat, 2.6 - out), z, height)
+
+curve(far) =
+  t = sqrt(max(far * far - 1, 0))
+  t - math.atan(t)

@@ -54,6 +54,7 @@ main { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); mi
 #label { position: absolute; left: 0; top: 0; padding: 2px 8px; border-radius: 6px; background: var(--panel); border: 1px solid var(--hot); font-weight: 600; pointer-events: none; white-space: nowrap; }
 #top { position: absolute; inset: 12px 12px auto; display: grid; gap: 8px; pointer-events: none; }
 #bottom { position: absolute; inset: auto 12px 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; justify-items: end; pointer-events: none; }
+#more { width: 6.5em; }
 #top > *, #bottom > * { pointer-events: auto; }
 #tools, #look { display: flex; flex-wrap: wrap; gap: 6px; }
 #look { justify-content: end; }

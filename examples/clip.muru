@@ -1,0 +1,20 @@
+import "solid.muru"
+
+# Holds a cable against a wall with one M3 screw. Set the radius of the cable, and the rest follows.
+cable = 3.5
+wall = 2
+width = 10
+
+export shape : (f64, f64, f64) -> f64
+shape(x, y, z) =
+  outer = cable + wall
+  # Seen from the side: a ring that stands on the wall, y = 0, and a foot beside it
+  ring = solid.circle((x, y - outer), outer)
+  block = solid.rectangle((x - outer / 2, y - outer / 2), (outer, outer))
+  foot = solid.rectangle((x - outer - 5, y - 1.5), (14, 3))
+  hole = solid.circle((x, y - outer), cable)
+  # The mouth is narrower than the cable, so that the clip snaps over it.
+  mouth = solid.rectangle((x + outer, y - outer - 1), (2 * outer, cable * 1.5))
+  flat = solid.join(ring, solid.join(block, foot)) |> solid.cut(hole) |> solid.cut(mouth)
+  screw = solid.screw_hole((x - outer - 7, z, y - 3), 1.7, 3.2, 10)
+  solid.extrude(flat, z, width) |> solid.cut(screw)

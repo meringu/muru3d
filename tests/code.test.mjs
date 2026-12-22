@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { load } from '../site/engine.js';
-import { append, layFlat, toggleLock } from '../site/project.js';
+import { append, edgeChoices, layFlat, moves, toggleLock } from '../site/project.js';
 import { outline, placed, shapeCode, shapes } from '../site/shapes.js';
 
 const engine = await load(await readFile(new URL('../dist/muru3d.wasm', import.meta.url)));
@@ -70,4 +70,35 @@ test('locking a line and unlocking it leaves it as it was', () => {
     assert.match(on, /locked\nlast$/);
     assert.equal(toggleLock(on, 6), source);
   }
+});
+
+test('each call can have its edges changed', () => {
+  const source = `${head}shape(x, y, z) =
+  p = (x, y, z)
+  # solid.box(p, (1, 1, 1))
+  solid.box(p, (40, 30, 20))
+    |> solid.join(solid.cylinder(solid.move(p, (0, 0, 10)), 6, 20))
+    |> solid.cut(text.letters(p, "solid.cut(", 8, 1, 30))
+`;
+  for (const [kind, names] of [['round', ['rounded_box', 'blend', 'rounded_cylinder', 'blend_cut']], ['bevel', ['chamfered_box', 'chamfer', 'chamfer_cut']]]) {
+    const choices = edgeChoices(source, kind, 2, 'solid');
+    assert.deepEqual(choices.map(c => names.find(n => c.source.includes(`solid.${n}(`))), names);
+    for (const c of choices) {
+      const model = compile(c.source);
+      assert.ok(model.knobs.some(k => k.start === c.number && k.value === 2), c.source);
+    }
+  }
+});
+
+test('the numbers of each move are found', () => {
+  const source = `${head}shape(x, y, z) =
+  p = (x, y, z)
+  far = 9
+  solid.sphere(solid.move(p, (1, -2, 3)), 5)
+    |> solid.join(solid.sphere(solid.move(p, (far, 4, 5)), 5))
+    |> solid.join(solid.sphere(solid.move(solid.move(p, (6, 7, 8)), (10, 11, 12)), 5))
+`;
+  const { knobs } = compile(source);
+  assert.deepEqual(moves(source, knobs).map(g => g.map(m => [m.axis, knobs[m.knob].value])),
+    [[[0, 1], [1, -2], [2, 3]], [[1, 4], [2, 5]], [[0, 6], [1, 7], [2, 8]], [[0, 10], [1, 11], [2, 12]]]);
 });
