@@ -1,4 +1,4 @@
-import solid from "solid.wasm"
+import "solid.muru"
 
 # A plate with a hollow post and two screw holes. Sizes are in millimetres.
 export shape : (f64, f64, f64) -> f64

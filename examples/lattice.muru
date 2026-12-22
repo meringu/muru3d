@@ -1,14 +1,13 @@
-import solid from "solid.wasm"
-import math from "math.wasm"
+import "solid.muru"
+import std/math
 
-# A gyroid: one line of maths that would be thousands of triangles.
+# A coaster filled with a gyroid: one line of maths that would be thousands of triangles.
 export shape : (f64, f64, f64) -> f64
 shape(x, y, z) =
   p = (x, y, z)
-  outside = solid.sphere(p, 25)
-  shell = solid.hollow(outside, 1.5)
-  window = solid.sphere(solid.move(p, (18, -18, 14)), 20)
-  solid.join(solid.overlap(outside, gyroid(p, 12, 1)), solid.cut(shell, window))
+  disc = solid.rounded_cylinder(p, 40, 8, 1)
+  rim = solid.cut(disc, solid.cylinder(p, 36, 20))
+  solid.join(rim, solid.overlap(disc, gyroid(p, 14, 1.2)))
 
 gyroid((x, y, z), period, wall) =
   s = math.tau / period

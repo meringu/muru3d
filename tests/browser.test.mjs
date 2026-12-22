@@ -4,14 +4,14 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { unzip } from '../site/zip.js';
-import { launch, serve, settled } from './serve.mjs';
+import { engine, launch, serve, settled } from './serve.mjs';
 
 let site, browser;
 before(async () => { [site, browser] = [await serve(), await launch()]; });
 after(async () => { await browser.close(); site.close(); });
 
 async function visit(options = {}, path = '') {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 760 }, permissions: ['clipboard-read', 'clipboard-write'], ...options });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 760 }, ...(engine === 'chromium' && { permissions: ['clipboard-read', 'clipboard-write'] }), ...options });
   const page = await context.newPage();
   page.problems = [];
   page.on('pageerror', e => page.problems.push(e.message));
@@ -133,7 +133,7 @@ test('every example works', async () => {
 test('an STL joins the model', async () => {
   const page = await visit();
   await page.setInputFiles('#stl-picker', new URL('../examples/rook.stl', import.meta.url).pathname);
-  await page.waitForFunction(() => document.getElementById('code').value.includes('import rook from "rook.stl"'));
+  await page.waitForFunction(() => document.getElementById('code').value.includes('import "rook.stl"'));
   await settled(page);
   assert.match(await code(page), /\|> solid\.join\(rook\.shape\(solid\.move\(p, \(0, 0, 0\)\)\)\)/);
   await picture(page, 'stl');
@@ -202,8 +202,8 @@ test('changes are kept, and a link carries a copy', async () => {
   assert.equal(await page.inputValue('#name'), 'Shelf holder');
   assert.match(await code(page), /\(80, 32, 6\)/);
   await page.click('#share');
-  await page.waitForFunction(() => /Copied/.test(document.getElementById('toast').textContent));
-  const link = await page.evaluate(() => navigator.clipboard.readText());
+  await page.waitForFunction(() => /Copied|address bar/.test(document.getElementById('toast').textContent));
+  const link = await page.evaluate(() => navigator.clipboard.readText().catch(() => null)) ?? await page.evaluate(() => location.href);
   await page.click('#models-button');
   await page.waitForSelector('#models[open]');
   assert.deepEqual(await page.locator('#yours li button:first-child').allTextContents(), ['Shelf holder']);
@@ -227,14 +227,14 @@ test('parts can be made, renamed and deleted', async () => {
   assert.match(await code(page), /export foot/);
   assert.equal(await page.textContent('#errors'), '');
   await page.locator('#files button', { hasText: 'bracket.muru' }).click();
-  await page.fill('#code', `import foot from "foot.wasm"\n${(await code(page)).trimEnd()}\n    |> solid.join(foot.foot(p, 12))\n`);
+  await page.fill('#code', `import "foot.muru"\n${(await code(page)).trimEnd()}\n    |> solid.join(foot.foot(p, 12))\n`);
   assert.equal(await page.textContent('#errors'), '');
   await page.locator('#files button', { hasText: 'foot.muru' }).click();
   await page.click('#file-button');
   await page.fill('#naming-input', 'leg');
   await page.click('#naming button[value=ok]');
   await page.locator('#files button', { hasText: 'bracket.muru' }).click();
-  assert.match(await code(page), /import foot from "leg\.wasm"/);
+  assert.match(await code(page), /import "leg\.muru" as foot/);
   assert.equal(await page.textContent('#errors'), '');
   await settled(page);
   await done(page);
@@ -250,7 +250,7 @@ test('help lists the library', async () => {
 });
 
 test('it fits a phone, and turns by touch', async () => {
-  const page = await visit({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+  const page = await visit({ viewport: { width: 390, height: 780 }, hasTouch: true, ...(engine !== 'firefox' && { isMobile: true }), deviceScaleFactor: 2 });
   await picture(page, 'phone');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   const [x, y] = await middle(page);

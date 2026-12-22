@@ -2,10 +2,27 @@
 
 pub mod drag;
 pub mod mesh;
+mod simplify;
 pub mod stl;
 mod web;
 
+pub use simplify::simplify;
+
 use murulang::tape::Outside;
+
+/// The library that models import as `solid.muru`.
+pub const SOLID: &str = include_str!("../library/solid.muru");
+/// Letters, imported as `text.muru`.
+pub const TEXT: &str = include_str!("../library/text.muru");
+
+/// The libraries, by the name that models import them by.
+pub fn library(file: &str) -> Option<&'static str> {
+    match file {
+        "solid.muru" => Some(SOLID),
+        "text.muru" => Some(TEXT),
+        _ => None,
+    }
+}
 
 pub type Vec3 = [f64; 3];
 

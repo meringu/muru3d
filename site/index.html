@@ -130,7 +130,7 @@
     <li><b>Put the cursor in a number.</b> The part of the model that depends on it lights up.</li>
     <li><b>Add a shape.</b> Pick Box, Cylinder, Sphere or Hole, then press the place where it goes.</li>
     <li><b>Add an STL.</b> It joins the model as one shape that you can move, cut and blend. Its own sizes can't be pulled, because an STL has only triangles.</li>
-    <li><b>Make a part.</b> A file can be used by the others: <code>import knob from "knob.wasm"</code> gives you the functions that <code>knob.muru</code> exports.</li>
+    <li><b>Make a part.</b> A file can be used by the others: <code>import "knob.muru"</code> gives you the functions that <code>knob.muru</code> exports.</li>
   </ul>
   <h3>Look around</h3>
   <table>
@@ -139,11 +139,17 @@
     <tr><th scope="row">Zoom</th><td>Scroll or pinch. The closer you are, the finer a pull is.</td></tr>
     <tr><th scope="row">Keys</th><td>Ctrl+Z undoes and Ctrl+Shift+Z redoes. Escape stops a pull. Outside the code, F fits the model in the view. When the view has the focus, arrow keys turn it.</td></tr>
   </table>
-  <h3>Shapes in <code>solid</code></h3>
+  <h3>Repeat things</h3>
+  <p>A list and <code>list.fold</code> put a shape in several places. Add <code>import std/list</code>, and then:</p>
+  <pre class="code">list.fold([(10, 5), (-10, 5)], plate, (all, (a, b)) =&gt;
+  solid.cut(all, solid.cylinder(solid.move(p, (a, b, 0)), 2, 20)))</pre>
+  <p>The numbers in the list can be pulled too. A function can also call itself, if it counts down with a whole number such as an <code>i32</code>.</p>
+  <h3>Shapes and letters</h3>
+  <p>These come with Muru3D. Add <code>import "solid.muru"</code> or <code>import "text.muru"</code> to use them.</p>
   <table id="library"></table>
   <h3>Limits</h3>
   <ul>
-    <li>A model has to fit within 2 metres of the middle, and can't use recursion.</li>
+    <li>A model has to fit within 2 metres of the middle.</li>
     <li>An STL needs a closed surface, so that it has an inside.</li>
     <li>Models are kept in this browser only. Use Save file for a copy.</li>
   </ul>

@@ -40,7 +40,7 @@ export async function load() {
     },
     compile: name => json(wasm.compile(send(name))),
     highlight: source => new TextDecoder().decode(bytes(wasm.highlight(send(source)))),
-    library: () => json(wasm.library()),
+    library: () => json(wasm.describe_library()),
     setKnob: (k, value) => wasm.set_knob(k, value),
     /** The surface under a ray: the point, the way it faces, and the numbers that move it, best first. */
     pick(eye, ray, far) {
@@ -57,7 +57,7 @@ export async function load() {
       return wasm.solve_knob(knob);
     },
     /** Makes triangles, and describes them. */
-    make: (across, step = 0) => json(wasm.make(across, step)),
+    make: (across, fewer) => json(wasm.make(across, fewer)),
     stl: () => bytes(wasm.stl()),
     model3mf: () => bytes(wasm.model_3mf()),
     /** Distances to an STL on a grid, for the graphics card. */

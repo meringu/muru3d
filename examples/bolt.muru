@@ -1,0 +1,15 @@
+import "solid.muru"
+
+# A bolt and its nut, 10 mm wide. The nut's thread is 0.2 mm wider, so that they turn.
+radius = 5
+pitch = 1.5
+gap = 0.2
+
+export shape : (f64, f64, f64) -> f64
+shape(x, y, z) =
+  p = (x, y, z)
+  head = solid.hexagon(solid.move(p, (0, 0, 3)), 16, 6)
+  bolt = solid.join(head, solid.thread(solid.move(p, (0, 0, 17)), radius, pitch, 24))
+  q = solid.move(p, (22, 0, 4))
+  nut = solid.cut(solid.hexagon(q, 16, 8), solid.thread(q, radius + gap, pitch, 9))
+  solid.join(bolt, nut)

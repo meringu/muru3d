@@ -18,7 +18,7 @@ onmessage = async ({ data: { id, names, changed, task, ...ask } }) => {
       postMessage({ id, result: grid }, [grid.distances.buffer]);
       return;
     }
-    const result = engine.make(ask.across, ask.step ?? 0);
+    const result = engine.make(ask.across, task === 'export');
     if (!result.ok) throw new Error(sentence(result.error));
     if (task === 'export') {
       result.bytes = ask.format === 'stl' ? engine.stl() : engine.model3mf();

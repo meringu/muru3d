@@ -1,0 +1,12 @@
+import "solid.muru"
+import "text.muru"
+
+# A sign with raised letters and two holes for screws. Change the words between the quotes.
+export shape : (f64, f64, f64) -> f64
+shape(x, y, z) =
+  p = (x, y, z)
+  plate = solid.chamfered_box(p, (110, 24, 4), 1)
+  words = text.letters(solid.move(p, (0, 0, 2.5)), "Workshop", 12, 2, 2)
+  screw = solid.screw_hole(solid.move(solid.mirror_x(p), (49, 0, 2)), 1.7, 3.2, 10)
+  solid.join(plate, words)
+    |> solid.cut(screw)

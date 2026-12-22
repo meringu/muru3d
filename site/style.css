@@ -111,6 +111,7 @@ dialog > form:last-child { margin-top: 20px; }
 fieldset { margin: 0 0 14px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 8px; }
 fieldset label { display: block; padding: 4px 0; }
 fieldset input { accent-color: var(--main); }
+dialog pre { padding: 10px 12px; overflow-x: auto; background: var(--back); border-radius: 8px; }
 table { border-collapse: collapse; width: 100%; font-size: 14px; }
 th, td { text-align: left; vertical-align: top; padding: 5px 12px 5px 0; border-top: 1px solid var(--line); font-weight: normal; overflow-wrap: anywhere; }
 th { width: 45%; }

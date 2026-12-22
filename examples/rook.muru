@@ -1,5 +1,5 @@
-import solid from "solid.wasm"
-import rook from "rook.stl"
+import "solid.muru"
+import "rook.stl"
 
 # An STL file, with a hole for a magnet cut into its base and a ring added around it.
 export shape : (f64, f64, f64) -> f64

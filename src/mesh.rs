@@ -284,28 +284,38 @@ impl Mesher<'_> {
         self.settle(start, tape);
     }
 
-    /// Planes that touch a curved surface meet a little off it. This moves the points from `start` onto the surface.
+    /// Planes that touch a curved surface meet a little off it. This moves the points from `start` onto the surface. At
+    /// an edge a point can be off two faces, and each step puts it on one of them.
     fn settle(&mut self, start: usize, tape: &Tape) {
+        let mut which: Vec<usize> = (start..self.out.points.len()).collect();
         let points = self.out.points[start..].to_vec();
-        let before = self.distances(tape, &points);
-        let (mut which, mut moved) = (vec![], vec![]);
-        for (i, (p, d)) in points.iter().zip(&before).enumerate() {
-            if d.abs() < self.step * 1e-4 {
-                continue;
+        let mut before = self.distances(tape, &points);
+        for _ in 0..6 {
+            let mut some = which.iter().zip(&before).filter(|(_, d)| d.abs() >= self.step * 1e-7);
+            let mut moved = Vec::new();
+            let mut next = Vec::new();
+            for (i, d) in &mut some {
+                let p = self.out.points[*i];
+                let inputs: Vec<f64> = p.iter().chain(self.knobs).copied().collect();
+                let (_, slopes) = tape.slopes(&inputs, self.outside);
+                let way = [slopes[0], slopes[1], slopes[2]];
+                let by = -d / dot(way, way).max(1e-12);
+                if by.abs() * length(&way) < self.step / 2.0 {
+                    next.push((*i, d.abs()));
+                    moved.push(along(p, way, by));
+                }
             }
-            let inputs: Vec<f64> = p.iter().chain(self.knobs).copied().collect();
-            let (_, slopes) = tape.slopes(&inputs, self.outside);
-            let way = [slopes[0], slopes[1], slopes[2]];
-            let by = -d / dot(way, way).max(1e-12);
-            if by.abs() * length(&way) < self.step / 2.0 {
-                which.push(i);
-                moved.push(along(*p, way, by));
+            if moved.is_empty() {
+                return;
             }
-        }
-        let after = self.distances(tape, &moved);
-        for ((i, p), d) in which.into_iter().zip(moved).zip(after) {
-            if d.abs() < before[i].abs() {
-                self.out.points[start + i] = p;
+            let after = self.distances(tape, &moved);
+            (which, before) = (vec![], vec![]);
+            for (((i, was), p), d) in next.into_iter().zip(moved).zip(after) {
+                if d.abs() <= was * 1.000_001 {
+                    self.out.points[i] = p;
+                    which.push(i);
+                    before.push(d);
+                }
             }
         }
     }

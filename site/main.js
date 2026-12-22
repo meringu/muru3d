@@ -1,6 +1,6 @@
 import { load } from './engine.js';
 import { FRAMES, Renderer, camera, distanceFor, dot, pixelAt, project as toScreen, rayAt } from './render.js';
-import { append, fromLink, nameFor, pack, pack3mf, shapeCode, showing, stem, toLink, unpack } from './project.js';
+import { append, check, fromLink, nameFor, pack, pack3mf, shapeCode, showing, stem, toLink, unpack } from './project.js';
 import { blank, examples, fetchExample } from './examples.js';
 import * as store from './store.js';
 
@@ -80,11 +80,11 @@ function measure(wait = 300) {
   const turn = ++measuring;
   measureTimer = setTimeout(async () => {
     try {
-      const { low, high, volume } = await ask('measure', { across: 120 });
+      const { low, high, volume, pieces } = await ask('measure', { across: 120 });
       if (turn !== measuring) return;
       bounds = { low, high };
       const size = low.map((l, i) => format(Number((high[i] - l).toFixed(1))));
-      $('size').textContent = `${size.join(' × ')} mm, ${format(Number((volume / 1000).toPrecision(3)))} cm³`;
+      $('size').textContent = `${size.join(' × ')} mm, ${format(Number((volume / 1000).toPrecision(3)))} cm³${pieces > 1 ? `, ${pieces} separate pieces` : ''}`;
     } catch (e) {
       if (turn !== measuring) return;
       $('size').textContent = e.message;
@@ -340,7 +340,7 @@ addEventListener('pagehide', save);
 function start(next, link = false) {
   save();
   if (!link && location.hash) history.replaceState(null, '', location.pathname);
-  project = { id: crypto.randomUUID(), ...next };
+  project = check({ id: crypto.randomUUID(), ...next });
   [past, future] = [[], []];
   $('name').value = project.name;
   for (const name of grids.keys()) renderer.dropMesh(name);
@@ -835,7 +835,7 @@ async function addMeshes(files) {
     engine.setFiles(project.files);
     const at = engine.compile(project.open).ending;
     const text = append(source(), at, 'join', `${name}.shape(${at.solid ?? 'solid'}.move(${at.point}, (0, 0, 0)))`).source;
-    project.files = { ...project.files, [`${name}.stl`]: bytes, [project.open]: `import ${name} from "${name}.stl"\n${text}` };
+    project.files = { ...project.files, [`${name}.stl`]: bytes, [project.open]: `import "${name}.stl"\n${text}` };
   }
   remember(before);
   touch();
@@ -946,7 +946,7 @@ function askName(heading, name, canDelete, done) {
 }
 $('naming-input').addEventListener('input', () => {
   const name = $('naming-input').value;
-  const taken = name !== naming.name && (['solid', 'math', 'wasi'].includes(name) || `${name}.muru` in project.files || `${name}.stl` in project.files);
+  const taken = name !== naming.name && (['solid', 'math'].includes(name) || `${name}.muru` in project.files || `${name}.stl` in project.files);
   $('naming-input').setCustomValidity(taken ? 'This name is used already.' : '');
 });
 $('naming').addEventListener('close', () => {
@@ -958,12 +958,12 @@ $('add-part').onclick = () => {
   const used = n => `${n}.muru` in project.files || `${n}.stl` in project.files;
   askName('New part', nameFor('part', used), false, name => {
     remember();
-    project.files = { ...project.files, [`${name}.muru`]: `import solid from "solid.wasm"
+    project.files = { ...project.files, [`${name}.muru`]: `import "solid.muru"
 
 type Vec = (f64, f64, f64)
 
 # Another file can use this part:
-#   import ${name} from "${name}.wasm"
+#   import "${name}.muru"
 #   ${name}.${name}(p, 20)
 export ${name} : (Vec, f64) -> f64
 ${name}(p, size) = solid.rounded_box(p, (size, size, size), 2)
@@ -983,10 +983,12 @@ function rename(file) {
   const only = end === '.muru' && Object.keys(project.files).filter(n => n.endsWith('.muru')).length === 1;
   askName(file, from, !only, (name, gone) => {
     if (!gone && name === from) return;
+    // The code goes on using the old name for it.
+    const moved = code => code.replaceAll(`import "${file}" as `, `import "${name}${end}" as `)
+      .replaceAll(`import "${file}"`, `import "${name}${end}" as ${from}`);
     remember();
-    const [was, now] = end === '.stl' ? [`"${from}.stl"`, `"${name}.stl"`] : [`"${from}.wasm"`, `"${name}.wasm"`];
     project.files = Object.fromEntries(Object.entries(project.files).filter(([n]) => !gone || n !== file)
-      .map(([n, f]) => [n === file ? `${name}${end}` : n, typeof f === 'string' && !gone ? f.replaceAll(was, now) : f]));
+      .map(([n, f]) => [n === file ? `${name}${end}` : n, typeof f === 'string' && !gone ? moved(f) : f]));
     touch();
     const open = project.open === file ? (gone ? Object.keys(project.files).find(n => n.endsWith('.muru')) : `${name}${end}`) : project.open;
     openFile(open);
@@ -1065,7 +1067,7 @@ let exporting = false;
 const cubes = () => Number(new FormData($('export-form')).get('detail'));
 function describeExport() {
   const step = widestSide() / cubes();
-  $('detail').textContent = `Details down to about ${Number(step.toPrecision(2))} mm.${cubes() > 200 ? ' This can take a while, and the file is large.' : ''}`;
+  $('detail').textContent = `Details down to about ${Number(step.toPrecision(2))} mm.${cubes() > 200 ? ' This can take a while.' : ''}`;
 }
 $('export-button').onclick = () => {
   if (stale) return toast('Correct the code first, then export.');
@@ -1083,11 +1085,11 @@ $('export-form').addEventListener('submit', async e => {
   $('export-status').textContent = 'Working…';
   const format = new FormData($('export-form')).get('format');
   try {
-    const { bytes, triangles } = await ask('export', { across: cubes(), format });
+    const { bytes, triangles, pieces } = await ask('export', { across: cubes(), format });
     const file = format === 'stl' ? new Blob([bytes]) : await pack3mf(bytes);
     download(file, `${fileName()}.${format}`);
     const size = file.size > 1e6 ? `${(file.size / 1e6).toFixed(1)} MB` : `${Math.ceil(file.size / 1e3)} kB`;
-    $('export-status').textContent = `Done: ${triangles.toLocaleString()} triangles, ${size}.`;
+    $('export-status').textContent = `Done: ${triangles.toLocaleString()} triangles, ${size}.${pieces > 1 ? ` The model is in ${pieces} pieces that don't touch.` : ''}`;
   } catch (error) {
     $('export-status').textContent = error.message;
   }

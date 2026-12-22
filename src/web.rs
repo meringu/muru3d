@@ -2,9 +2,9 @@
 
 use crate::drag::{movers, normal, pick, solve};
 use crate::stl::Mesh;
-use crate::{Meshes, mesh};
+use crate::{Meshes, SOLID, TEXT, library, mesh, simplify};
 use murulang::diag::Diag;
-use murulang::shape::{self, Files, Shape};
+use murulang::shape::{self, Shape};
 use murulang::tape::outside_module;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -102,29 +102,13 @@ pub extern "C" fn clear() {
     STATE.with_borrow_mut(|s| *s = State::default());
 }
 
-/// Modules made from the other files. `above` is the files that are being compiled now.
-struct Project<'a> {
-    state: &'a State,
-    above: Vec<&'a str>,
-}
-
-impl Files for Project<'_> {
-    fn module(&self, file: &str) -> Option<Vec<u8>> {
-        if let Some(i) = self.state.names.iter().position(|n| n == file) {
+impl State {
+    /// A file that a model imports.
+    fn file(&self, name: &str) -> Option<Vec<u8>> {
+        if let Some(i) = self.names.iter().position(|n| n == name) {
             return Some(outside_module(i as u32));
         }
-        let name = file.strip_suffix(".wasm")?;
-        let (key, source) = self.state.sources.get_key_value(&format!("{name}.muru"))?;
-        if self.above.contains(&key.as_str()) {
-            return None;
-        }
-        let above = self.above.iter().copied().chain([key.as_str()]).collect();
-        let below = Project { state: self.state, above };
-        Some(murulang::compile(source, &|f| below.module(f)).ok()?.wasm)
-    }
-
-    fn source(&self, file: &str) -> Option<String> {
-        self.state.sources.get(&format!("{}.muru", file.strip_suffix(".wasm")?)).cloned()
+        self.sources.get(name).map(|s| s.as_str()).or(library(name)).map(|s| s.into())
     }
 }
 
@@ -136,7 +120,7 @@ pub extern "C" fn compile(n: usize) -> usize {
         let Some(source) = s.sources.get(&name).cloned() else {
             return give(b"{\"ok\":false,\"errors\":[]}".to_vec());
         };
-        let result = shape::compile(&source, &Project { state: s, above: vec![&name] });
+        let result = shape::compile(&source, &|f| s.file(f));
         let json = match result.and_then(|shape| {
             let glsl = shape.tape.glsl().map_err(|e| vec![Diag::error(Default::default(), e)])?;
             Ok((describe(&source, &shape, &glsl, &s.names), shape))
@@ -172,7 +156,7 @@ fn describe(source: &str, shape: &Shape, glsl: &str, names: &[String]) -> String
             at(e.span.end),
             e.brackets,
             quote(&e.point),
-            e.solid.as_ref().map_or("null".into(), |s| quote(s)),
+            shape.imports.iter().find(|i| i.0 == "solid.muru").map_or("null".into(), |i| quote(&i.1)),
         )
     });
     let meshes: Vec<String> =
@@ -203,18 +187,25 @@ pub extern "C" fn highlight(n: usize) -> usize {
     give(murulang::highlight::html(&text(0, n)).into_bytes())
 }
 
-/// The functions of `solid` as JSON: name, type and description.
+/// The functions of the libraries as JSON: how to call each, and what it does.
 #[unsafe(no_mangle)]
-pub extern "C" fn library() -> usize {
-    let wasm = murulang::std_modules::compiled("solid.wasm").unwrap_or_default();
-    let source = murulang::std_modules::source("solid.wasm").unwrap_or_default();
-    let one = |(name, _): &(String, murulang::types::FnTy)| {
-        let head = source.lines().find(|l| l.starts_with(&format!("{name}("))).unwrap_or_default();
-        let call = head.split(" =").next().unwrap_or_default().replace("(x, y, z)", "p");
-        let doc = murulang::analysis::library_doc("solid.wasm", name).unwrap_or_default().replace('\n', " ");
-        format!("[{},{}]", quote(&call), quote(&doc))
-    };
-    let all: Vec<String> = murulang::exports(&wasm).unwrap_or_default().iter().map(one).collect();
+pub extern "C" fn describe_library() -> usize {
+    let (mut about, mut wanted) = (String::new(), None);
+    let mut all = Vec::new();
+    let lines = [("solid", SOLID), ("text", TEXT)].map(|(m, s)| s.lines().map(move |l| (m, l)));
+    for (module, line) in lines.into_iter().flatten() {
+        if let Some(text) = line.strip_prefix("# ") {
+            about = if about.is_empty() { text.into() } else { format!("{about} {text}") };
+        } else if let Some(rest) = line.strip_prefix("export ") {
+            wanted = rest.split(' ').next();
+        } else if let Some(name) = wanted.filter(|n| line.starts_with(&format!("{n}("))) {
+            let head = line.split(" =").next().unwrap_or_default().replace("(x, y, z)", "p");
+            all.push(format!("[{},{}]", quote(&head.replace(name, &format!("{module}.{name}"))), quote(&about)));
+            (wanted, about) = (None, String::new());
+        } else {
+            about.clear();
+        }
+    }
     give(format!("[{}]", all.join(",")).into_bytes())
 }
 
@@ -276,10 +267,9 @@ pub extern "C" fn mesh_grid(i: usize, most: usize) -> usize {
     })
 }
 
-/// Makes triangles for `stl` and `model_3mf`, with this many cubes along the longest side or cubes of `step`, whichever
-/// is larger. Gives JSON.
+/// Makes triangles for `stl` and `model_3mf`, with this many cubes along the longest side. With `fewer`, flat parts get large triangles. Gives JSON.
 #[unsafe(no_mangle)]
-pub extern "C" fn make(across: f64, step: f64) -> usize {
+pub extern "C" fn make(across: f64, fewer: bool) -> usize {
     let json = STATE.with_borrow_mut(|s| {
         let State { shape: Some(shape), knobs, meshes, .. } = s else {
             return Err("there is no model".to_string());
@@ -288,15 +278,19 @@ pub extern "C" fn make(across: f64, step: f64) -> usize {
             return Err("there is nothing to see: no point is inside the shape".into());
         };
         let widest = (0..3).map(|i| high[i] - low[i]).fold(0.0, f64::max);
-        let step = step.max(widest / across);
+        let step = widest / across;
         s.made = mesh::triangles(&shape.tape, knobs, meshes, step)?;
         if s.made.triangles.is_empty() {
             return Err("the model is too thin to see at this size".into());
         }
+        if fewer {
+            simplify(&mut s.made, step * 0.06);
+        }
         let ([a, b, c], [d, e, f]) = s.made.size();
         Ok(format!(
-            "{{\"ok\":true,\"low\":[{a},{b},{c}],\"high\":[{d},{e},{f}],\"volume\":{},\"triangles\":{},\"step\":{step}}}",
+            "{{\"ok\":true,\"low\":[{a},{b},{c}],\"high\":[{d},{e},{f}],\"volume\":{},\"pieces\":{},\"triangles\":{},\"step\":{step}}}",
             s.made.volume(),
+            s.made.pieces(),
             s.made.triangles.len()
         ))
     });

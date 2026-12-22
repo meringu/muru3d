@@ -8,7 +8,7 @@ A model is a short program in [Murulang](https://murulang.henare.dev/). Pull a s
 Change the code and the surface moves.
 
 ```muru
-import solid from "solid.wasm"
+import "solid.muru"
 
 export shape : (f64, f64, f64) -> f64
 shape(x, y, z) =
@@ -23,7 +23,7 @@ shape(x, y, z) =
 - Press a surface to see every number that moves it, and pull it or type a value.
 - Add boxes, cylinders, spheres and holes where you press the model.
 - Import STL files. Each one stays in its own file, and the code uses it as one shape: `bracket.shape(p)`.
-- Split a model into parts. `import knob from "knob.wasm"` uses the functions that `knob.muru` exports.
+- Split a model into parts. `import "knob.muru"` uses the functions that `knob.muru` exports.
 - Export 3MF or STL. Save everything in one `.muru3d` file, which is a zip, or send a link that holds the model.
 
 Everything runs in the browser. Models are kept there and aren't sent anywhere.

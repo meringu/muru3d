@@ -3,10 +3,13 @@ export const examples = [
   ['Bracket', 'A plate, a hollow post and screw holes. Start here.', ['bracket.muru']],
   ['Enclosure', 'Half a case for a circuit board, sized by four numbers.', ['enclosure.muru']],
   ['Pipe flange', 'Bolt holes and ribs, repeated in a circle.', ['flange.muru']],
+  ['Bolt and nut', 'A thread that turns, with a gap you can set.', ['bolt.muru']],
+  ['Hook', 'A flat outline with a height. Pull its sides.', ['hook.muru']],
+  ['Sign', 'Raised letters. Change the words in the code.', ['sign.muru']],
   ['Panel', 'Uses another file as a part, twice.', ['panel.muru', 'knob.muru']],
   ['Rook', 'An STL file with a hole cut and a ring added.', ['rook.muru', 'rook.stl']],
   ['Twisted vase', 'Its radius is a function of the height.', ['vase.muru']],
-  ['Gyroid', 'A lattice from one line of maths.', ['lattice.muru']],
+  ['Gyroid coaster', 'A lattice from one line of maths.', ['lattice.muru']],
 ].map(([name, about, files]) => ({ name, about, files, picture: `examples/${files[0].replace('.muru', '.jpg')}` }));
 
 export async function fetchExample({ name, files }) {
@@ -22,7 +25,7 @@ export const blank = () => ({
   name: 'New model',
   open: 'model.muru',
   files: {
-    'model.muru': `import solid from "solid.wasm"
+    'model.muru': `import "solid.muru"
 
 # Sizes are in millimetres.
 export shape : (f64, f64, f64) -> f64

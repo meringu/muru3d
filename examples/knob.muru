@@ -1,8 +1,8 @@
-import solid from "solid.wasm"
+import "solid.muru"
 
 type Vec = (f64, f64, f64)
 
-# A part that other models can use: import knob from "knob.wasm"
+# A part that other models can use: import "knob.muru"
 export knob : (Vec, f64) -> f64
 knob(p, radius) =
   body = solid.blend(solid.cylinder(p, radius, 10), solid.sphere(solid.move(p, (0, 0, 6)), radius * 0.7), 4)

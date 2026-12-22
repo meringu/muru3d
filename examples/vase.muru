@@ -1,5 +1,5 @@
-import solid from "solid.wasm"
-import math from "math.wasm"
+import "solid.muru"
+import std/math
 
 # A twisted vase. Its radius is a function of the height.
 export shape : (f64, f64, f64) -> f64

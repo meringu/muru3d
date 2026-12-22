@@ -1,4 +1,4 @@
-import solid from "solid.wasm"
+import "solid.muru"
 
 bolts = 6
 bolt_circle = 30

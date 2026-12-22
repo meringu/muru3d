@@ -19,8 +19,8 @@ export function nameFor(file, used) {
 export const stem = file => file.replace(/\.[^.]*$/, '');
 
 /** Code that shows an STL by itself. */
-export const showing = names => `import solid from "solid.wasm"
-${names.map(n => `import ${n} from "${n}.stl"\n`).join('')}
+export const showing = names => `import "solid.muru"
+${names.map(n => `import "${n}.stl"\n`).join('')}
 # Each STL is centred on the origin. Sizes are in millimetres.
 export shape : (f64, f64, f64) -> f64
 shape(x, y, z) =
@@ -28,14 +28,21 @@ shape(x, y, z) =
   ${names.map((n, i) => i ? `\n    |> solid.join(${n}.shape(p))` : `${n}.shape(p)`).join('')}
 `;
 
-function check({ name, files, open }) {
+/** Imports in the form that Murulang 0.2 had. */
+const modern = code => code.replace(/^import (\w+) from "(\w+)\.(wasm|stl)"/gm, (_, name, file, kind) => {
+  if (kind === 'wasm' && file === 'math') return name === 'math' ? 'import std/math' : `import std/math as ${name}`;
+  return `import "${file}.${kind === 'stl' ? 'stl' : 'muru'}"${name === file ? '' : ` as ${name}`}`;
+});
+
+export function check({ name, files, open, ...rest }) {
   const names = Object.keys(files);
   for (const n of names) {
     if (!NAME.test(n) || (typeof files[n] === 'string') !== n.endsWith('.muru')) throw new Error(`Muru3D can't use a file called ${n}.`);
   }
   const code = names.filter(n => n.endsWith('.muru'));
   if (!code.length) throw new Error('There is no .muru file in it.');
-  return { name: String(name || 'Model').slice(0, 60), files, open: code.includes(open) ? open : code[0] };
+  files = Object.fromEntries(names.map(n => [n, typeof files[n] === 'string' ? modern(files[n]) : files[n]]));
+  return { ...rest, name: String(name || 'Model').slice(0, 60), files, open: code.includes(open) ? open : code[0] };
 }
 
 /** A .muru3d file is a zip with the open file first. */
@@ -104,7 +111,7 @@ export function append(source, ending, how, code) {
   if (ending.brackets) before = `${source.slice(0, ending.start)}(${source.slice(ending.start, ending.end)})`;
   const last = before.slice(before.lastIndexOf('\n') + 1);
   const indent = last.match(/^ */)[0] + (/^ *\|>/.test(last) ? '' : '  ');
-  const head = ending.solid ? '' : 'import solid from "solid.wasm"\n';
+  const head = ending.solid ? '' : 'import "solid.muru"\n';
   const step = `${indent}|> ${lib}.${how}(${code})`;
   const start = head.length + before.length + 1;
   return { source: `${head}${before}\n${step}${source.slice(ending.end)}`, start, end: start + step.length };

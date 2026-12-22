@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { extname } from 'node:path';
-const { chromium } = createRequire(import.meta.url)('playwright');
+const playwright = createRequire(import.meta.url)('playwright');
 
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg' };
 const dist = new URL('../dist/', import.meta.url);
@@ -22,7 +22,11 @@ export async function serve() {
   return { url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() };
 }
 
-export const launch = () => chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+/** BROWSER can be firefox or webkit. */
+export const engine = process.env.BROWSER ?? 'chromium';
+export const launch = () => playwright[engine].launch(engine === 'chromium'
+  ? { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }
+  : engine === 'firefox' ? { firefoxUserPrefs: { 'webgl.force-enabled': true } } : {});
 
 /** Waits until the model is measured, drawn and smooth. */
 export async function settled(page) {

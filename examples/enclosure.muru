@@ -1,4 +1,4 @@
-import solid from "solid.wasm"
+import "solid.muru"
 
 width = 80
 depth = 50
@@ -12,7 +12,7 @@ shape(x, y, z) =
   outside = solid.rounded_box(p, (width, depth, height * 2), 5)
   inside = solid.rounded_box(p, (width - 2 * wall, depth - 2 * wall, 2 * (height - wall)), 4)
   corner = solid.mirror_x(solid.mirror_y(p))
-  post = solid.cylinder(solid.move(corner, (33, 18, -17)), 3.5, 12)
+  post = solid.cylinder(solid.move(corner, (33, 18, -16.7)), 3.5, 11.4)
   screw = solid.cylinder(solid.move(corner, (33, 18, -14)), 1.3, 12)
   plug = solid.rounded_box(solid.move(p, (-40, 0, -14)), (12, 10, 5), 1.5)
   vents = solid.box(solid.move(solid.row_x(p, 7, 6), (0, 25, -10)), (2.5, 10, 12))

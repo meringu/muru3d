@@ -1,22 +1,11 @@
 use muru3d::drag::{movers, normal, pick, solve};
 use muru3d::{Meshes, along};
-use murulang::shape::{Files, Shape, compile};
-
-struct Alone;
-
-impl Files for Alone {
-    fn module(&self, _: &str) -> Option<Vec<u8>> {
-        None
-    }
-    fn source(&self, _: &str) -> Option<String> {
-        None
-    }
-}
+use murulang::shape::{Shape, compile};
 
 const MODEL: &str = include_str!("../examples/bracket.muru");
 
 fn model() -> (Shape, Vec<f64>) {
-    let shape = compile(MODEL, &Alone).unwrap_or_else(|e| panic!("{e:?}"));
+    let shape = compile(MODEL, &|f| muru3d::library(f).map(|s| s.into())).unwrap_or_else(|e| panic!("{e:?}"));
     let knobs = shape.knobs.iter().map(|k| k.value).collect();
     (shape, knobs)
 }

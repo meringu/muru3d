@@ -2,33 +2,27 @@
 
 use muru3d::mesh::{Triangles, bounds, triangles};
 use muru3d::stl::Mesh;
-use muru3d::{Meshes, length, sub};
-use murulang::shape::{self, Files, Shape};
+use muru3d::{Meshes, length, simplify, sub};
+use murulang::shape::{self, Shape};
 use murulang::tape::outside_module;
 use std::collections::HashMap;
 
-struct Examples;
-
-impl Files for Examples {
-    fn module(&self, file: &str) -> Option<Vec<u8>> {
-        if file.ends_with(".stl") {
-            return Some(outside_module(0));
-        }
-        murulang::compile(&self.source(file)?, &|f| self.module(f)).ok().map(|o| o.wasm)
+/// The libraries, and the files in `examples`
+fn file(name: &str) -> Option<Vec<u8>> {
+    if name.ends_with(".stl") {
+        return Some(outside_module(0));
     }
-    fn source(&self, file: &str) -> Option<String> {
-        std::fs::read_to_string(format!("examples/{}.muru", file.strip_suffix(".wasm")?)).ok()
-    }
+    muru3d::library(name).map(|s| s.into()).or_else(|| std::fs::read(format!("examples/{name}")).ok())
 }
 
 fn compile(source: &str) -> (Shape, Vec<f64>) {
-    let shape = shape::compile(source, &Examples).unwrap_or_else(|e| panic!("{e:?}"));
+    let shape = shape::compile(source, &file).unwrap_or_else(|e| panic!("{e:?}"));
     let knobs = shape.knobs.iter().map(|k| k.value).collect();
     (shape, knobs)
 }
 
 fn solid(body: &str) -> (Shape, Vec<f64>) {
-    compile(&format!("import solid from \"solid.wasm\"\nexport shape : ((f64, f64, f64)) -> f64\nshape(p) = {body}\n"))
+    compile(&format!("import \"solid.muru\"\nexport shape : ((f64, f64, f64)) -> f64\nshape(p) = {body}\n"))
 }
 
 fn make(body: &str, step: f64) -> Triangles {
@@ -122,6 +116,24 @@ fn every_example_makes_a_closed_mesh() {
         // Points lie on the surface, apart from a few where a cube holds more detail than one point can show.
         let off = t.points.iter().filter(|p| s.distance(**p, &k, &meshes).abs() > widest / 90.0 * 0.2).count();
         assert!(off * 50 < t.points.len(), "{path:?}: {off} of {}", t.points.len());
+
+        let mut small = triangles(&s.tape, &k, &meshes, widest / 90.0).unwrap();
+        let start = std::time::Instant::now();
+        simplify(&mut small, widest / 90.0 * 0.06);
+        println!(
+            "{path:?} {:?} pieces {} triangles {} to {} in {:?}, {} operations",
+            t.size(),
+            t.pieces(),
+            t.triangles.len(),
+            small.triangles.len(),
+            start.elapsed(),
+            s.tape.len()
+        );
+        assert!(closed(&small), "{path:?}");
+        assert!(small.triangles.len() * 10 < t.triangles.len() * 8, "{path:?}");
+        near(small.volume() / t.volume(), 1.0, 0.002);
+        let expected = if path.ends_with("bolt.muru") { 2 } else { 1 };
+        assert_eq!((t.pieces(), small.pieces()), (expected, expected), "{path:?}");
     }
 }
 
@@ -175,4 +187,19 @@ fn rounded_shapes_have_the_right_size() {
     for (i, size) in [70.0, 32.0, 6.0].into_iter().enumerate() {
         near(high[i] - low[i], size, 0.01);
     }
+}
+
+#[test]
+fn a_box_needs_few_triangles() {
+    let mut t = make("solid.box(solid.turn_z(p, 20), (30, 20, 10))", 0.5);
+    simplify(&mut t, 0.03);
+    assert!(t.triangles.len() < 400, "{}", t.triangles.len());
+    near(t.volume(), 6000.0, 1.0);
+    assert!(closed(&t));
+}
+
+#[test]
+fn a_hollow_is_not_a_piece() {
+    assert_eq!(make("solid.hollow(solid.sphere(p, 10), 1)", 0.5).pieces(), 1);
+    assert_eq!(make("solid.join(solid.sphere(p, 4), solid.sphere(solid.move(p, (20, 0, 0)), 4))", 0.5).pieces(), 2);
 }
